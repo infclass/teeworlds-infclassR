@@ -1198,6 +1198,12 @@ int CServer::NewBot(int ClientId)
 {
 	if(m_aClients[ClientId].m_State > CClient::STATE_EMPTY && !m_aClients[ClientId].m_IsBot)
 		return 1;
+	// forget everything about the previous owner of the slot
+	m_aClients[ClientId].Reset();
+	m_aClients[ClientId].m_Sixup = false;
+	m_aClients[ClientId].m_InfClassVersion = 0;
+	m_aClients[ClientId].m_DDNetVersion = VERSION_NONE;
+	m_aClients[ClientId].m_GotDDNetVersionPacket = false;
 	m_aClients[ClientId].m_State = CClient::STATE_INGAME;
 	m_aClients[ClientId].m_Country = -1;
 	m_aClients[ClientId].m_UserId = -1;

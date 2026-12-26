@@ -3,6 +3,7 @@
 #ifndef GAME_SERVER_INFCLASS_GAMECONTROLLER_H
 #define GAME_SERVER_INFCLASS_GAMECONTROLLER_H
 
+#include <game/server/infclass/bots/bot_manager.h>
 #include <game/infclass/ic_classes.h>
 #include <game/infclass/weapons.h>
 #include <game/server/gamecontroller.h>
@@ -364,6 +365,10 @@ protected:
 	void CancelTheRound(ROUND_CANCELATION_REASON Reason);
 	void AnnounceTheWinner(int NumHumans);
 	void BroadcastInfectionComing(int InfectionTick);
+
+
+private:
+	CBotManager m_Bots{this};
 
 private:
 	void UpdateNinjaTargets();

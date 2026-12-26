@@ -867,6 +867,9 @@ set_glob(GAME_SERVER GLOB_RECURSE src/game/server
   entities/character.cpp
   entities/character.h
   entities_filter.h
+  infclass/bots/bot_manager.cpp
+  infclass/bots/bot_manager.h
+  infclass/bots/navigation.cpp
   infclass/classes/humans/human.cpp
   infclass/classes/humans/human.h
   infclass/classes/ic_playerclass.cpp

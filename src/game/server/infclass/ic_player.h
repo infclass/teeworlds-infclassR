@@ -52,6 +52,7 @@ public:
 	CIcGameController *GameController() const;
 
 	void TryRespawn() override;
+	bool IsBot() const override;
 
 	int GetScore(int SnappingClient) const override;
 

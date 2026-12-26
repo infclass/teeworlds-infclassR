@@ -2814,6 +2814,7 @@ void CIcGameController::StartRound()
 	ResetRoundData();
 	SaveRoundRules();
 	OnStartRound();
+	m_Bots.OnRoundStart();
 }
 
 void CIcGameController::ResetRoundData()
@@ -3497,6 +3498,8 @@ void CIcGameController::Tick()
 
 	if(NumPlayers)
 		SendHintMessage();
+
+	m_Bots.Tick();
 }
 
 void CIcGameController::RoundTickBeforeInitialInfection()
@@ -3585,6 +3588,8 @@ uint32_t CIcGameController::InfectHumans(uint32_t NumHumansToInfect)
 	}
 
 	const auto Sorter = [](const CIcPlayer *p1, const CIcPlayer *p2) -> bool {
+		if(p1->IsBot() != p2->IsBot())
+			return p1->IsBot();
 		return p1->GetInfectionTimestamp() < p2->GetInfectionTimestamp();
 	};
 

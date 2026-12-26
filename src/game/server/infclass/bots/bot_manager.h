@@ -1,0 +1,86 @@
+#ifndef GAME_SERVER_INFCLASS_BOTS_BOT_MANAGER_H
+#define GAME_SERVER_INFCLASS_BOTS_BOT_MANAGER_H
+
+#include <base/vmath.h>
+#include <engine/shared/protocol.h>
+#include <game/generated/protocol.h>
+
+#include <vector>
+
+class CIcGameController;
+class CIcPlayer;
+class CIcCharacter;
+class CGameContext;
+class IServer;
+
+// Server-side zombie bots: they join as normal players, but their input is generated here.
+class CBotManager
+{
+public:
+	explicit CBotManager(CIcGameController *pController);
+
+	void Tick();
+	void OnRoundStart();
+
+private:
+	enum class EMood
+	{
+		Calm,
+		Cheerful,
+		Rage, // clumsy
+		Focused, // rare and dangerous
+	};
+
+	struct SBot
+	{
+		bool m_Active;
+		// character traits, 0..1, rerolled every round
+		float m_Temper;
+		float m_Playful;
+		float m_Cocky;
+
+		EMood m_Mood;
+		int m_MoodUntil;
+		int m_NextChat;
+		int m_NextThink;
+		int m_HookUntil;
+		int m_NextJump;
+		int m_DeathStreak;
+		int m_LastKills;
+		bool m_WasAlive;
+		vec2 m_LastPos;
+		int m_StuckTicks;
+		vec2 m_AimError;
+		CNetObj_PlayerInput m_Input;
+
+		// navigation
+		std::vector<int> m_Path; // tile indices from the bot to its target
+		int m_NextPlan;
+		vec2 m_Anchor; // where the hook is aimed
+	};
+
+	CGameContext *GameServer() const;
+	IServer *Server() const;
+
+	void UpdateBotCount();
+	bool AddBot();
+	void RemoveBot(int ClientId);
+	void NewIdentity(int ClientId);
+
+	void Think(int ClientId, CIcPlayer *pPlayer);
+	void Move(SBot &Bot, CIcCharacter *pCharacter);
+	void SetMood(int ClientId, EMood Mood, float Seconds);
+	void Say(int ClientId, const char *const *ppLines, int NumLines, float Chance);
+	CIcCharacter *FindTarget(vec2 From) const;
+
+	// navigation (navigation.cpp)
+	bool IsFree(int x, int y) const;
+	void FindPath(vec2 From, vec2 To, std::vector<int> &Path) const;
+	vec2 NextWaypoint(const std::vector<int> &Path, vec2 Pos, vec2 Target) const;
+	bool FindHookPoint(vec2 Pos, vec2 Waypoint, vec2 *pAnchor) const;
+
+	CIcGameController *m_pController;
+	SBot m_aBots[MAX_CLIENTS] = {};
+};
+
+#endif
