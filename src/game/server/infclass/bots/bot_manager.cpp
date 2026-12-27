@@ -17,7 +17,6 @@ static const char *const s_apNickCore[] = {"pelmen", "kotik", "scope", "tee", "z
 static const char *const s_apNickEnd[] = {"Xx", "228", "_1337", "YT", "uwu", "ik", "2008", "_", "xd", ""};
 
 static const char *const s_apHello[] = {"hi all", "sup", "who's the boss here? me", "hello, dont shoot pls"};
-static const char *const s_apBoom[] = {"group hug!", "surprise!", "boom lol"};
 static const char *const s_apKill[] = {"ez", "got u", "welcome to the team", "yummy brains", "u cant run lol"};
 static const char *const s_apPlayfulKill[] = {"hugs!", "dont cry, we have cookies", "tag, ur it"};
 static const char *const s_apHumanKill[] = {"ez", "boom", "go back to ur grave", "nice try zombie"};
@@ -232,6 +231,14 @@ CIcCharacter *CBotManager::FindClosest(int ClientId, vec2 From, bool Infected, b
 	return pBest;
 }
 
+// humans pick a class through a menu, bots just take one
+void CBotManager::ChooseClass(CIcPlayer *pPlayer)
+{
+	const EPlayerClass Class = m_pController->ChooseHumanClass(pPlayer);
+	pPlayer->CloseMapMenu();
+	pPlayer->SetClass(Class);
+}
+
 void CBotManager::Think(int ClientId, CIcPlayer *pPlayer)
 {
 	SBot &Bot = m_aBots[ClientId];
@@ -241,14 +248,12 @@ void CBotManager::Think(int ClientId, CIcPlayer *pPlayer)
 	const bool Infected = pPlayer->IsInfected();
 
 	if(Alive && !Infected && pPlayer->GetClass() == EPlayerClass::None)
-		ChooseClass(ClientId, pPlayer);
+		ChooseClass(pPlayer);
 
 	// events
 	if(Bot.m_WasHuman && Infected)
 	{
-		ChooseClass(ClientId, pPlayer);
-		pCharacter = pPlayer->GetCharacter();
-		Bot.m_WallTick = 0;
+		Bot.m_ComboTick = 0;
 		SAY(ClientId, s_apInfected, 0.6f);
 		Bot.m_WasAlive = false;
 		Bot.m_Path.clear();
@@ -310,145 +315,6 @@ void CBotManager::Think(int ClientId, CIcPlayer *pPlayer)
 		PlayZombie(ClientId, pCharacter);
 	else
 		PlayHuman(ClientId, pCharacter);
-}
-
-void CBotManager::PlayZombie(int ClientId, CIcCharacter *pCharacter)
-{
-	SBot &Bot = m_aBots[ClientId];
-	const int Now = Server()->Tick();
-	const vec2 Pos = pCharacter->GetPos();
-	CNetObj_PlayerInput &Input = Bot.m_Input;
-	CIcCharacter *pTarget = FindClosest(ClientId, Pos, false, false);
-	if(!pTarget)
-	{
-		Idle(Bot);
-		return;
-	}
-
-	const bool Rage = Bot.m_Mood == EMood::Rage;
-	const vec2 Delta = pTarget->GetPos() - Pos;
-	const float Distance = length(Delta);
-	const bool Visible = !GameServer()->Collision()->IntersectLine(Pos, pTarget->GetPos());
-
-	// no progress for a long time: give up on this route and respawn
-	if(Visible || Bot.m_BestDistance < 0 || Distance < Bot.m_BestDistance - 64)
-	{
-		Bot.m_BestDistance = Distance;
-		Bot.m_ProgressTick = Now;
-	}
-	else if(Now > Bot.m_ProgressTick + Server()->TickSpeed() * 15)
-	{
-		Bot.m_BestDistance = -1;
-		Bot.m_WasAlive = false; // not a death to get upset about
-		pCharacter->GetPlayer()->KillCharacter(WEAPON_SELF);
-		return;
-	}
-
-	const bool Hooking = Navigate(Bot, pCharacter, pTarget->GetPos(), Visible && Distance < 250);
-
-	// grab the human with the hook
-	const float GrabChance = Bot.m_Mood == EMood::Focused ? 0.1f : Rage ? 0.05f : 0.02f;
-	if(!Hooking && Visible && Distance > 90 && Distance < 370 && Now > Bot.m_HookUntil + Server()->TickSpeed() / 5 && Rand() < GrabChance)
-	{
-		Bot.m_Anchor = pTarget->GetPos();
-		Bot.m_HookUntil = Now + (int)(Server()->TickSpeed() * 0.7f);
-		Input.m_Hook = 1;
-	}
-
-	const vec2 Aim = Input.m_Hook ? Bot.m_Anchor - Pos : Delta + Bot.m_AimError;
-	Input.m_TargetX = round_to_int(Aim.x);
-	Input.m_TargetY = round_to_int(Aim.y);
-
-	// hammer
-	const float Reach = Rage ? 110.0f : 70.0f; // in rage they swing too early
-	const bool Boomer = pCharacter->GetPlayerClass() == EPlayerClass::Boomer;
-	if(Boomer ? ShouldExplode(ClientId, Pos) : Distance < Reach)
-	{
-		if(Boomer)
-		{
-			SAY(ClientId, s_apBoom, 0.3f);
-			Bot.m_WasAlive = false; // exploding is not a death to get upset about
-		}
-		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
-	}
-}
-
-void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
-{
-	SBot &Bot = m_aBots[ClientId];
-	const int Now = Server()->Tick();
-	const vec2 Pos = pCharacter->GetPos();
-	CNetObj_PlayerInput &Input = Bot.m_Input;
-	CIcCharacter *pZombie = FindClosest(ClientId, Pos, true, false);
-	const float Distance = pZombie ? distance(Pos, pZombie->GetPos()) : 0;
-	const bool Visible = pZombie && !GameServer()->Collision()->IntersectLine(Pos, pZombie->GetPos());
-
-	// where to go: away from a close zombie, otherwise stick to the real players
-	bool Hooking = false;
-	if(Visible && Distance < 220)
-	{
-		const float Side = pZombie->GetPos().x > Pos.x ? -1.0f : 1.0f;
-		Hooking = Navigate(Bot, pCharacter, Pos + vec2(Side * 250, -100), true);
-	}
-	else if(pCharacter->GetPlayerClass() == EPlayerClass::Medic && FindPatient(ClientId, Pos))
-	{
-		Hooking = Navigate(Bot, pCharacter, FindPatient(ClientId, Pos)->GetPos(), false);
-	}
-	else
-	{
-		CIcCharacter *pFriend = FindClosest(ClientId, Pos, false, true);
-		if(!pFriend)
-			pFriend = FindClosest(ClientId, Pos, false, false);
-		if(pFriend && distance(Pos, pFriend->GetPos()) > 160)
-			Hooking = Navigate(Bot, pCharacter, pFriend->GetPos(), false);
-		else
-			Idle(Bot);
-	}
-
-	if(!Bot.m_WallTick && Hooking)
-	{
-		Input.m_TargetX = round_to_int(Bot.m_Anchor.x - Pos.x);
-		Input.m_TargetY = round_to_int(Bot.m_Anchor.y - Pos.y);
-		return;
-	}
-
-	if(UseAbility(ClientId, pCharacter, Visible ? pZombie : nullptr))
-		return;
-
-	if(!Visible || Distance > 500)
-		return;
-
-	if(Now >= Bot.m_NextThink)
-	{
-		const float Error = Bot.m_Mood == EMood::Focused ? 10.0f : Bot.m_Mood == EMood::Rage ? 160.0f : 60.0f;
-		Bot.m_AimError = vec2(Rand() - 0.5f, Rand() - 0.5f) * Error;
-		Bot.m_NextThink = Now + Server()->TickSpeed() / 3;
-	}
-
-	const vec2 Aim = pZombie->GetPos() - Pos + Bot.m_AimError;
-	Input.m_TargetX = round_to_int(Aim.x);
-	Input.m_TargetY = round_to_int(Aim.y);
-	const int Weapon = ChooseWeapon(pCharacter, Distance);
-	Input.m_WantedWeapon = Weapon + 1;
-	if(pCharacter->GetActiveWeapon() == Weapon && Now % 5 == 0)
-		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
-}
-
-// only weapons that hurt zombies: for some classes the laser or grenade builds things instead
-int CBotManager::ChooseWeapon(CIcCharacter *pCharacter, float Distance) const
-{
-	const auto Ready = [&](int Weapon) { return pCharacter->HasWeapon(Weapon) && pCharacter->GetAmmo(static_cast<EWeapon>(Weapon)) != 0; };
-	const EPlayerClass Class = pCharacter->GetPlayerClass();
-
-	if(Distance < 60)
-		return WEAPON_HAMMER;
-	if((Class == EPlayerClass::Sniper || Class == EPlayerClass::Looper) && Ready(WEAPON_LASER))
-		return WEAPON_LASER;
-	if(Distance < 300 && Ready(WEAPON_SHOTGUN))
-		return WEAPON_SHOTGUN;
-	if(Ready(WEAPON_GUN))
-		return WEAPON_GUN;
-	return WEAPON_HAMMER;
 }
 
 void CBotManager::Idle(SBot &Bot)

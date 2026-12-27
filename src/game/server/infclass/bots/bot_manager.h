@@ -55,7 +55,7 @@ private:
 		float m_BestDistance;
 		int m_ProgressTick;
 		int m_NextAbility;
-		int m_WallTick;
+		int m_ComboTick; // start of a two-step ability
 		vec2 m_LastPos;
 		int m_StuckTicks;
 		vec2 m_AimError;
@@ -85,10 +85,16 @@ private:
 	void Say(int ClientId, const char *const *ppLines, int NumLines, float Chance);
 	CIcCharacter *FindClosest(int ClientId, vec2 From, bool Infected, bool RealOnly) const;
 
-	// class abilities (abilities.cpp)
-	void ChooseClass(int ClientId, CIcPlayer *pPlayer);
+	// human classes (humans.cpp)
+	void ChooseClass(CIcPlayer *pPlayer);
+	bool HumanGoal(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pZombie, vec2 *pGoal);
 	bool UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pZombie);
+	bool BuildWall(int ClientId, CIcCharacter *pCharacter, float Distance);
 	CIcCharacter *FindPatient(int ClientId, vec2 From) const;
+
+	// zombie classes (zombies.cpp)
+	CIcCharacter *FindFight(vec2 From) const;
+	CIcCharacter *FindFrozenFriend(int ClientId, vec2 From) const;
 	bool ShouldExplode(int ClientId, vec2 Pos) const;
 
 	// navigation (navigation.cpp)
