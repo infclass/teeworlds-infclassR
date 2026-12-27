@@ -12,13 +12,12 @@
 
 #include <iterator>
 
-#define SAY(Cid, Lines, Chance) Say(Cid, Lines, (int)std::size(Lines), Chance)
-
 static const char *const s_apNickStart[] = {"xX", "pro", "mr", "n0", "i", "ez", "sad", "mega", "tiny", ""};
 static const char *const s_apNickCore[] = {"pelmen", "kotik", "scope", "tee", "zombi", "borsh", "lag", "toxic", "banan", "kirpich", "snusmum", "gg"};
 static const char *const s_apNickEnd[] = {"Xx", "228", "_1337", "YT", "uwu", "ik", "2008", "_", "xd", ""};
 
 static const char *const s_apHello[] = {"hi all", "sup", "who's the boss here? me", "hello, dont shoot pls"};
+static const char *const s_apBoom[] = {"group hug!", "surprise!", "boom lol"};
 static const char *const s_apKill[] = {"ez", "got u", "welcome to the team", "yummy brains", "u cant run lol"};
 static const char *const s_apPlayfulKill[] = {"hugs!", "dont cry, we have cookies", "tag, ur it"};
 static const char *const s_apHumanKill[] = {"ez", "boom", "go back to ur grave", "nice try zombie"};
@@ -238,12 +237,18 @@ void CBotManager::Think(int ClientId, CIcPlayer *pPlayer)
 	SBot &Bot = m_aBots[ClientId];
 	const int Now = Server()->Tick();
 	CIcCharacter *pCharacter = pPlayer->GetCharacter();
-	const bool Alive = pCharacter && pCharacter->IsAlive();
+	bool Alive = pCharacter && pCharacter->IsAlive();
 	const bool Infected = pPlayer->IsInfected();
+
+	if(Alive && !Infected && pPlayer->GetClass() == EPlayerClass::None)
+		ChooseClass(ClientId, pPlayer);
 
 	// events
 	if(Bot.m_WasHuman && Infected)
 	{
+		ChooseClass(ClientId, pPlayer);
+		pCharacter = pPlayer->GetCharacter();
+		Bot.m_WallTick = 0;
 		SAY(ClientId, s_apInfected, 0.6f);
 		Bot.m_WasAlive = false;
 		Bot.m_Path.clear();
@@ -356,8 +361,16 @@ void CBotManager::PlayZombie(int ClientId, CIcCharacter *pCharacter)
 
 	// hammer
 	const float Reach = Rage ? 110.0f : 70.0f; // in rage they swing too early
-	if(Distance < Reach)
+	const bool Boomer = pCharacter->GetPlayerClass() == EPlayerClass::Boomer;
+	if(Boomer ? ShouldExplode(ClientId, Pos) : Distance < Reach)
+	{
+		if(Boomer)
+		{
+			SAY(ClientId, s_apBoom, 0.3f);
+			Bot.m_WasAlive = false; // exploding is not a death to get upset about
+		}
 		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+	}
 }
 
 void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
@@ -377,6 +390,10 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 		const float Side = pZombie->GetPos().x > Pos.x ? -1.0f : 1.0f;
 		Hooking = Navigate(Bot, pCharacter, Pos + vec2(Side * 250, -100), true);
 	}
+	else if(pCharacter->GetPlayerClass() == EPlayerClass::Medic && FindPatient(ClientId, Pos))
+	{
+		Hooking = Navigate(Bot, pCharacter, FindPatient(ClientId, Pos)->GetPos(), false);
+	}
 	else
 	{
 		CIcCharacter *pFriend = FindClosest(ClientId, Pos, false, true);
@@ -388,12 +405,15 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 			Idle(Bot);
 	}
 
-	if(Hooking)
+	if(!Bot.m_WallTick && Hooking)
 	{
 		Input.m_TargetX = round_to_int(Bot.m_Anchor.x - Pos.x);
 		Input.m_TargetY = round_to_int(Bot.m_Anchor.y - Pos.y);
 		return;
 	}
+
+	if(UseAbility(ClientId, pCharacter, Visible ? pZombie : nullptr))
+		return;
 
 	if(!Visible || Distance > 500)
 		return;

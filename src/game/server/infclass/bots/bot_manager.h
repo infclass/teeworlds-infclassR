@@ -7,6 +7,8 @@
 
 #include <vector>
 
+#define SAY(Cid, Lines, Chance) Say(Cid, Lines, (int)std::size(Lines), Chance)
+
 class CIcGameController;
 class CIcPlayer;
 class CIcCharacter;
@@ -52,6 +54,8 @@ private:
 		bool m_WasHuman;
 		float m_BestDistance;
 		int m_ProgressTick;
+		int m_NextAbility;
+		int m_WallTick;
 		vec2 m_LastPos;
 		int m_StuckTicks;
 		vec2 m_AimError;
@@ -80,6 +84,12 @@ private:
 	void SetMood(int ClientId, EMood Mood, float Seconds);
 	void Say(int ClientId, const char *const *ppLines, int NumLines, float Chance);
 	CIcCharacter *FindClosest(int ClientId, vec2 From, bool Infected, bool RealOnly) const;
+
+	// class abilities (abilities.cpp)
+	void ChooseClass(int ClientId, CIcPlayer *pPlayer);
+	bool UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pZombie);
+	CIcCharacter *FindPatient(int ClientId, vec2 From) const;
+	bool ShouldExplode(int ClientId, vec2 Pos) const;
 
 	// navigation (navigation.cpp)
 	bool IsFree(int x, int y) const;
