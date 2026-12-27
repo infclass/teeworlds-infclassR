@@ -127,7 +127,10 @@ void CBotManager::PlayZombie(int ClientId, CIcCharacter *pCharacter)
 		Goal = pTarget->GetPos() + vec2(Delta.x > 0 ? -200.0f : 200.0f, -200); // bite and fly away
 	}
 
+	Bot.m_NoClimb = false;
 	Navigate(Bot, pCharacter, Goal, Direct);
+	if(Bot.m_Climbing && !(Class == EPlayerClass::Boomer && ShouldExplode(ClientId, Pos)))
+		return;
 
 	// jumping tricks
 	const bool WantsUp = Goal.y < Pos.y + 32;

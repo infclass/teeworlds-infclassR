@@ -45,6 +45,7 @@ IServer *CBotManager::Server() const { return GameServer()->Server(); }
 
 void CBotManager::Tick()
 {
+	m_ThinkBudget = 40;
 	UpdateBotCount();
 
 	for(int i = 0; i < MAX_CLIENTS; i++)
@@ -137,6 +138,7 @@ bool CBotManager::AddBot()
 
 		m_aBots[i] = SBot();
 		m_aBots[i].m_Active = true;
+		m_aBots[i].m_Candidate = -1;
 		NewIdentity(i);
 		GameServer()->OnClientConnected(i, nullptr);
 		GameServer()->OnClientEnter(i);
@@ -244,6 +246,7 @@ void CBotManager::ChooseClass(CIcPlayer *pPlayer)
 
 void CBotManager::Think(int ClientId, CIcPlayer *pPlayer)
 {
+	m_aBots[ClientId].m_Climbing = false;
 	SBot &Bot = m_aBots[ClientId];
 	const int Now = Server()->Tick();
 	CIcCharacter *pCharacter = pPlayer->GetCharacter();
@@ -257,6 +260,8 @@ void CBotManager::Think(int ClientId, CIcPlayer *pPlayer)
 	if(Bot.m_WasHuman && Infected)
 	{
 		Bot.m_ComboTick = 0;
+		Bot.m_MoveStart = 0;
+		Bot.m_Candidate = -1;
 		SAY(ClientId, s_apInfected, 0.6f);
 		Bot.m_WasAlive = false;
 		Bot.m_Path.clear();
@@ -349,6 +354,13 @@ bool CBotManager::Navigate(SBot &Bot, CIcCharacter *pCharacter, vec2 Goal, bool 
 
 	Bot.m_StuckTicks = distance(Pos, Bot.m_LastPos) < 2 ? Bot.m_StuckTicks + 1 : 0;
 	Bot.m_LastPos = Pos;
+
+	Bot.m_Climbing = !Direct && Climb(Bot, pCharacter);
+	if(Bot.m_Climbing)
+	{
+		Bot.m_HookUntil = 0;
+		return Input.m_Hook;
+	}
 
 	// under a ledge: walk out first, neither hook nor jump help here
 	if(!Direct)

@@ -34,6 +34,17 @@ private:
 		Focused, // rare and dangerous
 	};
 
+	// a jump and hook combination for the climbing planner (planner.cpp)
+	struct SMove
+	{
+		int m_Direction;
+		int m_Jump1;
+		int m_Jump2;
+		int m_HookStart;
+		int m_HookEnd;
+		float m_Angle;
+	};
+
 	struct SBot
 	{
 		bool m_Active;
@@ -60,6 +71,21 @@ private:
 		int m_StuckTicks;
 		vec2 m_AimError;
 		CNetObj_PlayerInput m_Input;
+
+		// climbing planner
+		bool m_Climbing; // it has the controls this tick
+		bool m_NoClimb; // no time to think: enemy in sight or busy with an ability
+		SMove m_Move;
+		int m_MoveStart; // 0: not doing a move
+		int m_Candidate; // next move to try, -1: not thinking
+		float m_BestScore;
+		bool m_Found;
+		int m_PathFrom;
+		int m_NextClimb;
+
+		// wandering while nothing happens
+		vec2 m_Roam;
+		int m_NextRoam;
 
 		// navigation
 		std::vector<int> m_Path; // tile indices from the bot to its target
@@ -101,6 +127,16 @@ private:
 	CIcCharacter *FindFrozenFriend(int ClientId, vec2 From) const;
 	bool ShouldExplode(int ClientId, vec2 Pos) const;
 
+	// climbing planner (planner.cpp)
+	static SMove MoveByIndex(int Index);
+	static void ApplyMove(const SMove &Move, int Step, CNetObj_PlayerInput &Input);
+	float PathScore(const std::vector<int> &Path, int From, vec2 Pos) const;
+	float TryMove(const SBot &Bot, CIcCharacter *pCharacter, const SMove &Move) const;
+	bool Climb(SBot &Bot, CIcCharacter *pCharacter);
+
+	// wandering (humans.cpp)
+	void Roam(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pFriend);
+
 	// navigation (navigation.cpp)
 	bool IsFree(int x, int y) const;
 	bool CanClimbTo(int x, int y) const;
@@ -111,6 +147,7 @@ private:
 	bool FindHookPoint(vec2 Pos, vec2 Waypoint, vec2 *pAnchor) const;
 
 	CIcGameController *m_pController;
+	int m_ThinkBudget = 0; // moves the planner may still try in this tick
 	mutable std::vector<signed char> m_vClimb; // per tile cache of CanClimbTo, -1 is unknown
 	SBot m_aBots[MAX_CLIENTS] = {};
 };

@@ -161,6 +161,58 @@ bool CBotManager::PlaceTrap(int ClientId, CIcCharacter *pCharacter, CIcCharacter
 	return true;
 }
 
+// nobody just stands around: walk about near the team, spread out, look around
+void CBotManager::Roam(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pFriend)
+{
+	SBot &Bot = m_aBots[ClientId];
+	const int Now = Server()->Tick();
+	const int TickSpeed = Server()->TickSpeed();
+	const vec2 Pos = pCharacter->GetPos();
+	CCollision *pCollision = GameServer()->Collision();
+
+	if(Now >= Bot.m_NextRoam)
+	{
+		// whoever has built a wall stays behind it
+		vec2 Center = pFriend ? pFriend->GetPos() : Pos;
+		float Range = 320;
+		CGameWorld *pWorld = pCharacter->GameWorld();
+		if(CEngineerWall *pWall = FindOwn<CEngineerWall>(pWorld, ClientId))
+			Center = pWall->GetPos(), Range = 130;
+		else if(CLooperWall *pLooperWall = FindOwn<CLooperWall>(pWorld, ClientId))
+			Center = pLooperWall->GetPos(), Range = 130;
+
+		Bot.m_Roam = Pos;
+		for(int Try = 0; Try < 8; Try++)
+		{
+			vec2 Spot = Center + vec2((random_float() * 2 - 1) * Range, (random_float() - 0.7f) * 160);
+			vec2 Ground;
+			if(pCollision->CheckPoint(Spot) || !pCollision->IntersectLine(Spot, Spot + vec2(0, 300), nullptr, &Ground))
+				continue;
+			Spot = Ground - vec2(0, 18);
+			if(distance(Spot, Pos) < 90 || !IsFree((int)(Spot.x / 32), (int)(Spot.y / 32)))
+				continue;
+			Bot.m_Roam = Spot;
+			break;
+		}
+		Bot.m_NextRoam = Now + TickSpeed * 2 + (int)(random_float() * TickSpeed * 4);
+		Bot.m_AimError = direction(random_float() * 2 * pi) * 100.0f;
+	}
+
+	if(distance(Pos, Bot.m_Roam) > 40)
+	{
+		Navigate(Bot, pCharacter, Bot.m_Roam, false);
+		if(Bot.m_Climbing || Bot.m_Input.m_Hook)
+			return;
+	}
+	else
+	{
+		Idle(Bot);
+		Bot.m_Input.m_Jump = !Bot.m_Input.m_Jump && random_float() < 0.01f; // a bored hop
+	}
+	Bot.m_Input.m_TargetX = round_to_int(Bot.m_AimError.x);
+	Bot.m_Input.m_TargetY = round_to_int(Bot.m_AimError.y * 0.5f);
+}
+
 // Engineer and Looper: first end of the wall on the ground, second one at the top of a jump
 bool CBotManager::BuildWall(int ClientId, CIcCharacter *pCharacter, float Distance)
 {
@@ -408,6 +460,7 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	const bool Ninja = pCharacter->GetPlayerClass() == EPlayerClass::Ninja;
 
 	// where to go: away from a close zombie, to the class goal, or to the real players
+	Bot.m_NoClimb = Bot.m_ComboTick || pCharacter->PositionIsLocked() || (Visible && Distance < 500);
 	bool Hooking = false;
 	vec2 Goal;
 	if(Visible && Distance < 220 && !Ninja)
@@ -424,11 +477,17 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 		CIcCharacter *pFriend = FindClosest(ClientId, Pos, false, true);
 		if(!pFriend)
 			pFriend = FindClosest(ClientId, Pos, false, false);
-		if(pFriend && distance(Pos, pFriend->GetPos()) > 160)
+		if(pFriend && distance(Pos, pFriend->GetPos()) > 420)
 			Hooking = Navigate(Bot, pCharacter, pFriend->GetPos(), false);
 		else
-			Idle(Bot);
+		{
+			Roam(ClientId, pCharacter, pFriend);
+			Hooking = Bot.m_Input.m_Hook;
+		}
 	}
+
+	if(Bot.m_Climbing)
+		return;
 
 	// the hook needs the aim, unless a two-step ability is in progress
 	if(Hooking && !Bot.m_ComboTick && !pCharacter->PositionIsLocked())
