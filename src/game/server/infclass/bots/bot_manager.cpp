@@ -101,11 +101,11 @@ void CBotManager::UpdateBotCount()
 	{
 		if(m_aBots[i].m_Active)
 			NumBots++;
-		else if(GameServer()->IsClientPlayer(i) && !Server()->ClientIsBot(i))
+		else if(Server()->ClientIngame(i) && !Server()->ClientIsBot(i))
 			NumReal++;
 	}
 
-	// bots don't play alone on an empty server
+	// bots don't play alone on an empty server, but a spectator may watch them
 	const int Wanted = NumReal > 0 ? g_Config.m_InfBots : 0;
 
 	// at most one change per tick
