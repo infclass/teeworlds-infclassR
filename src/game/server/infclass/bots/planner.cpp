@@ -15,9 +15,10 @@
 static constexpr float TILE = 32.0f;
 static constexpr int NUM_WALKS = 3; // jump right away or walk a little first
 static constexpr int NUM_JUMPS = 4;
-static constexpr int NUM_HOOKS = 1 + 11 * 2;
+static constexpr int NUM_HOOKS = 1 + 11 * 4; // short, long, and twice repeated ones
 static constexpr int NUM_MOVES = 3 * NUM_WALKS * NUM_JUMPS * NUM_HOOKS;
-static constexpr int MAX_STEPS = 110;
+static constexpr int MAX_STEPS = 150;
+static constexpr int ORDER_STRIDE = 997; // coprime with NUM_MOVES: tries very different moves first
 
 CBotManager::SMove CBotManager::MoveByIndex(int Index)
 {
@@ -34,12 +35,15 @@ CBotManager::SMove CBotManager::MoveByIndex(int Index)
 	Move.m_Jump2 = Jumps >= 2 ? Walk + (Jumps == 2 ? 14 : 24) : -1;
 	Move.m_HookStart = -1;
 	Move.m_HookEnd = -1;
+	Move.m_Repeat = 1;
 	Move.m_Angle = 0;
 	if(Hook)
 	{
 		Move.m_Angle = (-165.0f + ((Hook - 1) % 11) * 15.0f) * pi / 180.0f;
 		Move.m_HookStart = Walk + (Jumps ? 6 : 0);
-		Move.m_HookEnd = Move.m_HookStart + ((Hook - 1) / 11 ? 38 : 18);
+		const int Kind = (Hook - 1) / 11;
+		Move.m_HookEnd = Move.m_HookStart + (Kind == 1 ? 38 : Kind == 3 ? 24 : 16);
+		Move.m_Repeat = Kind >= 2 ? 3 : 1;
 	}
 	return Move;
 }
@@ -50,12 +54,23 @@ void CBotManager::ApplyMove(const SMove &Move, int Step, CNetObj_PlayerInput &In
 	const auto During = [Step](int Start) { return Start >= 0 && Step >= Start && Step < Start + 3; };
 	Input.m_Direction = Move.m_Direction;
 	Input.m_Jump = During(Move.m_Jump1) || During(Move.m_Jump2);
-	Input.m_Hook = Step >= Move.m_HookStart && Step < Move.m_HookEnd;
+	const int Hold = Move.m_HookEnd - Move.m_HookStart;
+	const int Since = Step - Move.m_HookStart;
+	Input.m_Hook = Move.m_HookStart >= 0 && Since >= 0 && Since / (Hold + 4) < Move.m_Repeat && Since % (Hold + 4) < Hold;
 	if(Input.m_Hook)
 	{
 		Input.m_TargetX = round_to_int(std::cos(Move.m_Angle) * 200);
 		Input.m_TargetY = round_to_int(std::sin(Move.m_Angle) * 200);
 	}
+}
+
+// the moment the last button of a move is released
+int CBotManager::BusyTicks(const SMove &Move)
+{
+	int Hooks = 0;
+	if(Move.m_HookStart >= 0)
+		Hooks = Move.m_HookStart + Move.m_Repeat * (Move.m_HookEnd - Move.m_HookStart + 4);
+	return maximum(Hooks, maximum(Move.m_Jump1, Move.m_Jump2) + 12);
 }
 
 // how far along the path a position is; higher is better
@@ -105,7 +120,7 @@ float CBotManager::TryMove(const SBot &Bot, CIcCharacter *pCharacter, const SMov
 	CNetObj_PlayerInput Input = Bot.m_Input;
 	Input.m_Jump = 0;
 	Input.m_Hook = 0;
-	const int Busy = maximum(Move.m_HookEnd, maximum(Move.m_Jump1, Move.m_Jump2) + 12);
+	const int Busy = BusyTicks(Move);
 	for(int Step = 0; Step < MAX_STEPS; Step++)
 	{
 		ApplyMove(Move, Step, Input);
@@ -121,6 +136,20 @@ float CBotManager::TryMove(const SBot &Bot, CIcCharacter *pCharacter, const SMov
 	}
 	// a short way is a little better than a long one
 	return PathScore(Bot.m_Path, Bot.m_PathFrom, Core.m_Pos) - maximum(Busy, 0) * 0.005f;
+}
+
+// keeps the move if it is the best one so far
+float CBotManager::TestMove(SBot &Bot, CIcCharacter *pCharacter, const SMove &Move)
+{
+	m_ThinkBudget--;
+	const float Score = TryMove(Bot, pCharacter, Move);
+	if(Score > Bot.m_BestScore)
+	{
+		Bot.m_BestScore = Score;
+		Bot.m_Move = Move;
+		Bot.m_Found = true;
+	}
+	return Score;
 }
 
 // true while the planner has the controls
@@ -142,7 +171,7 @@ bool CBotManager::Climb(SBot &Bot, CIcCharacter *pCharacter)
 	{
 		const int Step = Now - Bot.m_MoveStart;
 		const SMove &Move = Bot.m_Move;
-		const int Busy = maximum(Move.m_HookEnd, maximum(Move.m_Jump1, Move.m_Jump2) + 12);
+		const int Busy = BusyTicks(Move);
 		if(Step < MAX_STEPS && !(Step > Busy && pCharacter->IsGrounded()))
 		{
 			ApplyMove(Move, Step, Input);
@@ -177,9 +206,22 @@ bool CBotManager::Climb(SBot &Bot, CIcCharacter *pCharacter)
 			return false;
 
 		Bot.m_PathFrom = From;
-		Bot.m_Candidate = 0;
+		Bot.m_Candidate = random_int(0, NUM_MOVES - 1);
+		Bot.m_Tried = 0;
 		Bot.m_BestScore = PathScore(Bot.m_Path, From, Pos) + 2.5f; // has to be a real step forward
 		Bot.m_Found = false;
+
+		// what worked from this spot before needs no thinking; clumsy bots don't learn
+		const int Tile = (int)(Pos.y / TILE) * Width + (int)(Pos.x / TILE);
+		for(const auto &[Start, Move] : m_vGoodMoves)
+		{
+			if(Bot.m_Skill > 0.35f && Start == Tile && TestMove(Bot, pCharacter, Move) >= Bot.m_BestScore && Bot.m_Found)
+			{
+				Bot.m_Candidate = -1;
+				Bot.m_MoveStart = Now + 1;
+				return true;
+			}
+		}
 	}
 
 	// stand still and think; all bots share the time of a tick
@@ -191,25 +233,30 @@ bool CBotManager::Climb(SBot &Bot, CIcCharacter *pCharacter)
 		Bot.m_Candidate = -1;
 		return false;
 	}
-	for(; Bot.m_Candidate < NUM_MOVES && m_ThinkBudget > 0; Bot.m_Candidate++)
+	// the worse the bot, the fewer moves it can think of
+	const int Limit = Bot.m_Skill < 0.35f ? NUM_MOVES / 6 : Bot.m_Skill < 0.65f ? NUM_MOVES / 2 : NUM_MOVES;
+	while(Bot.m_Tried < Limit && m_ThinkBudget > 0)
 	{
-		const SMove Move = MoveByIndex(Bot.m_Candidate);
-		m_ThinkBudget--;
-		const float Score = TryMove(Bot, pCharacter, Move);
-		if(Score > Bot.m_BestScore)
-		{
-			Bot.m_BestScore = Score;
-			Bot.m_Move = Move;
-			Bot.m_Found = true;
-		}
+		// good enough after a while: don't stand there forever
+		if(Bot.m_Found && Bot.m_Tried >= 250)
+			break;
+		SMove Move = MoveByIndex((Bot.m_Candidate + Bot.m_Tried * ORDER_STRIDE) % NUM_MOVES);
+		Bot.m_Tried++;
+		if(Bot.m_Skill < 0.35f)
+			Move.m_Repeat = 1; // wall climbing is beyond them
+		TestMove(Bot, pCharacter, Move);
 	}
-	if(Bot.m_Candidate < NUM_MOVES)
+	if(Bot.m_Tried < Limit && !(Bot.m_Found && Bot.m_Tried >= 250))
 		return true;
 
 	Bot.m_Candidate = -1;
 	Bot.m_NextClimb = Now + (Bot.m_Found ? TickSpeed / 10 : TickSpeed * 2);
 	if(!Bot.m_Found)
 		return false;
+	const vec2 Pos = pCharacter->GetPos();
+	if(m_vGoodMoves.size() >= 300)
+		m_vGoodMoves.erase(m_vGoodMoves.begin());
+	m_vGoodMoves.emplace_back((int)(Pos.y / TILE) * GameServer()->Collision()->GetWidth() + (int)(Pos.x / TILE), Bot.m_Move);
 	Bot.m_MoveStart = Now + 1;
 	return true;
 }

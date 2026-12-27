@@ -42,6 +42,7 @@ private:
 		int m_Jump2;
 		int m_HookStart;
 		int m_HookEnd;
+		int m_Repeat; // the hook is thrown again this many times, to climb walls
 		float m_Angle;
 	};
 
@@ -52,6 +53,7 @@ private:
 		float m_Temper;
 		float m_Playful;
 		float m_Cocky;
+		float m_Skill; // reaction, aim and movement
 
 		EMood m_Mood;
 		int m_MoodUntil;
@@ -72,7 +74,15 @@ private:
 		vec2 m_AimError;
 		CNetObj_PlayerInput m_Input;
 
+		// human-like hands
+		CNetObj_PlayerInput m_Sent; // what the game gets
+		float m_AimAngle;
+		int m_SeenTick; // since when an enemy is in sight
+		int m_ReachTick; // since when a victim is in hammer reach
+		int m_TurnTick;
+
 		// climbing planner
+		int m_Tried;
 		bool m_Climbing; // it has the controls this tick
 		bool m_NoClimb; // no time to think: enemy in sight or busy with an ability
 		SMove m_Move;
@@ -130,9 +140,17 @@ private:
 	// climbing planner (planner.cpp)
 	static SMove MoveByIndex(int Index);
 	static void ApplyMove(const SMove &Move, int Step, CNetObj_PlayerInput &Input);
+	static int BusyTicks(const SMove &Move);
 	float PathScore(const std::vector<int> &Path, int From, vec2 Pos) const;
 	float TryMove(const SBot &Bot, CIcCharacter *pCharacter, const SMove &Move) const;
 	bool Climb(SBot &Bot, CIcCharacter *pCharacter);
+	float TestMove(SBot &Bot, CIcCharacter *pCharacter, const SMove &Move);
+
+	// hands (bot_manager.cpp)
+	float ReactionTime(const SBot &Bot) const;
+	void Humanize(SBot &Bot);
+	bool AvoidOwnBombs(int ClientId, CIcCharacter *pCharacter, vec2 *pAway);
+	bool Fly(SBot &Bot, CIcCharacter *pCharacter, vec2 Waypoint);
 
 	// wandering (humans.cpp)
 	void Roam(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pFriend);
@@ -147,6 +165,7 @@ private:
 	bool FindHookPoint(vec2 Pos, vec2 Waypoint, vec2 *pAnchor) const;
 
 	CIcGameController *m_pController;
+	std::vector<std::pair<int, SMove>> m_vGoodMoves; // start tile and a move that worked from there
 	int m_ThinkBudget = 0; // moves the planner may still try in this tick
 	mutable std::vector<signed char> m_vClimb; // per tile cache of CanClimbTo, -1 is unknown
 	SBot m_aBots[MAX_CLIENTS] = {};

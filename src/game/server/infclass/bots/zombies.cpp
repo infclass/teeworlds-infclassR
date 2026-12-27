@@ -210,8 +210,13 @@ void CBotManager::PlayZombie(int ClientId, CIcCharacter *pCharacter)
 	}
 
 	const float Reach = Rage ? 110.0f : 70.0f; // in rage they swing too early
-	if(Distance < Reach)
+	if(Distance >= Reach)
+		Bot.m_ReachTick = 0;
+	else if(!Bot.m_ReachTick)
+		Bot.m_ReachTick = Now;
+	if(Distance < Reach && Now - Bot.m_ReachTick >= (int)(ReactionTime(Bot) * TickSpeed / 2))
 	{
+		Bot.m_ReachTick = 0;
 		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 		if(Class == EPlayerClass::Bat)
 			Bot.m_NextAbility = Now + TickSpeed;

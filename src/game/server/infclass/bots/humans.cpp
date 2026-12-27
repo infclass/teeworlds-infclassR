@@ -4,6 +4,8 @@
 #include <engine/server.h>
 #include <game/collision.h>
 #include <game/server/gamecontext.h>
+#include <game/server/infclass/entities/scientist-mine.h>
+#include <engine/shared/config.h>
 #include <game/server/infclass/entities/engineer-wall.h>
 #include <game/server/infclass/entities/hero-flag.h>
 #include <game/server/infclass/entities/looper-wall.h>
@@ -21,6 +23,12 @@ static const char *const s_apMine[] = {"mine placed", "watch ur step zombies"};
 static const char *const s_apSnipe[] = {"sniper mode", "dont move... jk, i wont", "got a nice view here"};
 static const char *const s_apNinja[] = {"*ninja noises*", "u didnt see me", "slice!"};
 static const char *const s_apFlag[] = {"going for my flag", "gifts incoming"};
+
+// how far a mercenary bomb with this many upgrades reaches
+static float MercBlastRadius(float Load)
+{
+	return 16.0f * Load / g_Config.m_InfMercBombs * 32.0f * 0.8f;
+}
 
 template<class T>
 static T *FindOwn(CGameWorld *pWorld, int Owner)
@@ -213,6 +221,54 @@ void CBotManager::Roam(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pFr
 	Bot.m_Input.m_TargetY = round_to_int(Bot.m_AimError.y * 0.5f);
 }
 
+// Mercenary: the gun pushes backwards, so shooting down flies up
+bool CBotManager::Fly(SBot &Bot, CIcCharacter *pCharacter, vec2 Waypoint)
+{
+	if(pCharacter->GetPlayerClass() != EPlayerClass::Mercenary || pCharacter->GetAmmo(static_cast<EWeapon>(WEAPON_GUN)) == 0)
+		return false;
+	const vec2 ToWaypoint = Waypoint - pCharacter->GetPos();
+	if(ToWaypoint.y > -90 && (pCharacter->IsGrounded() || ToWaypoint.y > -20))
+		return false;
+
+	CNetObj_PlayerInput &Input = Bot.m_Input;
+	Input.m_Hook = 0;
+	Input.m_Direction = ToWaypoint.x > 16 ? 1 : ToWaypoint.x < -16 ? -1 : 0;
+	Input.m_Jump = pCharacter->IsGrounded() && !Input.m_Jump;
+	// down, and a bit away from where we go
+	Use(Input, pCharacter, WEAPON_GUN, vec2(-Input.m_Direction * 30.0f, 100));
+	return true;
+}
+
+// own bombs and mines hurt: get away from one a zombie is walking into
+bool CBotManager::AvoidOwnBombs(int ClientId, CIcCharacter *pCharacter, vec2 *pAway)
+{
+	const vec2 Pos = pCharacter->GetPos();
+	CGameWorld *pWorld = pCharacter->GameWorld();
+	const auto Danger = [&](vec2 Bomb, float Radius) {
+		const CIcCharacter *pZombie = FindClosest(ClientId, Bomb, true, false);
+		if(distance(Pos, Bomb) > Radius || !pZombie || distance(pZombie->GetPos(), Bomb) > 350)
+			return false;
+		*pAway = Pos + vec2(Pos.x >= Bomb.x ? Radius : -Radius, -80);
+		return true;
+	};
+	for(TEntityPtr<CMercenaryBomb> p = pWorld->FindFirst<CMercenaryBomb>(); p; ++p)
+	{
+		if(p->GetOwner() == ClientId && p->GetLoad() > 1 && Danger(p->GetPos(), MercBlastRadius(p->GetLoad())))
+			return true;
+	}
+	for(TEntityPtr<CScientistMine> p = pWorld->FindFirst<CScientistMine>(); p; ++p)
+	{
+		if(p->GetOwner() == ClientId && Danger(p->GetPos(), 130))
+			return true;
+	}
+	for(TEntityPtr<CSoldierBomb> p = pWorld->FindFirst<CSoldierBomb>(); p; ++p)
+	{
+		if(p->GetOwner() == ClientId && Danger(p->GetPos(), 160))
+			return true;
+	}
+	return false;
+}
+
 // Engineer and Looper: first end of the wall on the ground, second one at the top of a jump
 bool CBotManager::BuildWall(int ClientId, CIcCharacter *pCharacter, float Distance)
 {
@@ -289,7 +345,7 @@ bool CBotManager::UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacte
 		}
 		// blow it up when a zombie walks into it
 		const CIcCharacter *pNearBomb = FindClosest(ClientId, pBomb->GetPos(), true, false);
-		if(!pNearBomb || distance(pNearBomb->GetPos(), pBomb->GetPos()) > 140)
+		if(!pNearBomb || distance(pNearBomb->GetPos(), pBomb->GetPos()) > 140 || distance(Pos, pBomb->GetPos()) < 150)
 			return false;
 		Do(WEAPON_HAMMER, ToZombie, 0.5f);
 		return true;
@@ -335,7 +391,7 @@ bool CBotManager::UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacte
 			if(Distance < 150)
 				Do(WEAPON_HAMMER, ToZombie, 6.0f);
 			else if(pZombie && Ready && HasAmmo(WEAPON_LASER))
-				Do(WEAPON_LASER, ToZombie, 0.8f);
+				Do(WEAPON_LASER, direction(std::atan2(ToZombie.y, ToZombie.x) + Bot.m_AimError.x) * Distance, 1.0f + (1.0f - Bot.m_Skill));
 			return true;
 		}
 		if(Bot.m_ComboTick)
@@ -381,12 +437,12 @@ bool CBotManager::UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacte
 		}
 		const float ToBomb = distance(Pos, pBomb->GetPos());
 		const CIcCharacter *pNearBomb = FindClosest(ClientId, pBomb->GetPos(), true, false);
-		if(pNearBomb && distance(pNearBomb->GetPos(), pBomb->GetPos()) < 130 && ToBomb > pBomb->GetProximityRadius() + 20)
+		if(pNearBomb && distance(pNearBomb->GetPos(), pBomb->GetPos()) < 130 && ToBomb > maximum(pBomb->GetProximityRadius() + 20, MercBlastRadius(pBomb->GetLoad())))
 		{
 			Do(WEAPON_HAMMER, ToZombie, 1.0f); // boom
 			return true;
 		}
-		if(ToBomb <= pBomb->GetProximityRadius() && !pBomb->IsReadyToExplode() && Distance > 250)
+		if(ToBomb <= pBomb->GetProximityRadius() && !pBomb->IsReadyToExplode() && Distance > 500)
 		{
 			Do(WEAPON_HAMMER, ToZombie, 0.4f); // charge it
 			return true;
@@ -461,9 +517,21 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 
 	// where to go: away from a close zombie, to the class goal, or to the real players
 	Bot.m_NoClimb = Bot.m_ComboTick || pCharacter->PositionIsLocked() || (Visible && Distance < 500);
+	// it takes a moment to notice an enemy
+	const bool Sight = Visible && Distance < 600;
+	if(!Sight)
+		Bot.m_SeenTick = 0;
+	else if(!Bot.m_SeenTick)
+		Bot.m_SeenTick = Now;
+	const bool Noticed = Sight && Now - Bot.m_SeenTick >= (int)(ReactionTime(Bot) * Server()->TickSpeed());
+
 	bool Hooking = false;
 	vec2 Goal;
-	if(Visible && Distance < 220 && !Ninja)
+	if(AvoidOwnBombs(ClientId, pCharacter, &Goal))
+	{
+		Hooking = Navigate(Bot, pCharacter, Goal, true);
+	}
+	else if(Noticed && Distance < 220 && !Ninja)
 	{
 		const float Side = pZombie->GetPos().x > Pos.x ? -1.0f : 1.0f;
 		Hooking = Navigate(Bot, pCharacter, Pos + vec2(Side * 250, -100), true);
@@ -497,26 +565,31 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 		return;
 	}
 
+	// how far off the aim is, as an angle: a miss grows with the distance
 	if(Now >= Bot.m_NextThink)
 	{
-		const float Error = Bot.m_Mood == EMood::Focused ? 10.0f : Bot.m_Mood == EMood::Rage ? 160.0f : 60.0f;
-		Bot.m_AimError = vec2(random_float() - 0.5f, random_float() - 0.5f) * Error;
-		Bot.m_NextThink = Now + Server()->TickSpeed() / 3;
+		const float Error = (0.02f + (1.0f - Bot.m_Skill) * 0.11f) * (Bot.m_Mood == EMood::Focused ? 0.4f : Bot.m_Mood == EMood::Rage ? 2.0f : 1.0f);
+		Bot.m_AimError = vec2((random_float() - 0.5f) * 2 * Error, 0);
+		Bot.m_NextThink = Now + Server()->TickSpeed() * 2 / 5;
 	}
 
-	if(UseAbility(ClientId, pCharacter, Visible ? pZombie : nullptr, pZombie))
+	if(UseAbility(ClientId, pCharacter, Noticed ? pZombie : nullptr, pZombie))
 		return;
 
-	if(!Visible || Distance > 500)
+	if(!Noticed || Distance > 500)
 		return;
 
-	const vec2 Aim = pZombie->GetPos() - Pos + Bot.m_AimError;
+	const vec2 ToZombie = pZombie->GetPos() - Pos;
+	const float Angle = std::atan2(ToZombie.y, ToZombie.x) + Bot.m_AimError.x;
+	const vec2 Aim = direction(Angle) * Distance;
 	Input.m_TargetX = round_to_int(Aim.x);
 	Input.m_TargetY = round_to_int(Aim.y);
 	const int Weapon = ChooseWeapon(pCharacter, Distance);
 	if(Weapon < 0)
 		return;
 	Input.m_WantedWeapon = Weapon + 1;
-	if(pCharacter->GetActiveWeapon() == Weapon && Now % 5 == 0)
+	// shoot only once the hand got there; a sniper takes a bit longer
+	const int Pause = pCharacter->GetPlayerClass() == EPlayerClass::Sniper && Weapon == WEAPON_LASER ? 30 + (int)((1.0f - Bot.m_Skill) * 30) : 5 + (int)((1.0f - Bot.m_Skill) * 5);
+	if(pCharacter->GetActiveWeapon() == Weapon && absolute(std::remainder(Angle - Bot.m_AimAngle, 2 * pi)) < 0.15f && Now % Pause == 0)
 		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 }

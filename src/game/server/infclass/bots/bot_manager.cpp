@@ -45,7 +45,7 @@ IServer *CBotManager::Server() const { return GameServer()->Server(); }
 
 void CBotManager::Tick()
 {
-	m_ThinkBudget = 40;
+	m_ThinkBudget = 60;
 	UpdateBotCount();
 
 	for(int i = 0; i < MAX_CLIENTS; i++)
@@ -62,8 +62,9 @@ void CBotManager::Tick()
 		}
 
 		Think(i, pPlayer);
+		Humanize(m_aBots[i]);
 
-		CNetObj_PlayerInput Input = m_aBots[i].m_Input;
+		CNetObj_PlayerInput Input = m_aBots[i].m_Sent;
 		GameServer()->OnClientDirectInput(i, &Input);
 		GameServer()->OnClientPredictedEarlyInput(i, &Input);
 		GameServer()->OnClientPredictedInput(i, &Input);
@@ -73,6 +74,7 @@ void CBotManager::Tick()
 void CBotManager::OnRoundStart()
 {
 	m_vClimb.clear(); // the map may have changed
+	m_vGoodMoves.clear();
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
 		if(m_aBots[i].m_Active)
@@ -168,6 +170,7 @@ void CBotManager::NewIdentity(int ClientId)
 	Bot.m_Temper = Rand();
 	Bot.m_Playful = Rand();
 	Bot.m_Cocky = Rand();
+	Bot.m_Skill = Rand();
 	Bot.m_Mood = EMood::Calm;
 	Bot.m_DeathStreak = 0;
 	Bot.m_LastKills = 0;
@@ -325,6 +328,44 @@ void CBotManager::Think(int ClientId, CIcPlayer *pPlayer)
 		PlayHuman(ClientId, pCharacter);
 }
 
+// seconds between seeing something and doing something about it
+float CBotManager::ReactionTime(const SBot &Bot) const
+{
+	const float Time = 0.2f + (1.0f - Bot.m_Skill) * 0.45f;
+	return Bot.m_Mood == EMood::Focused ? Time * 0.6f : Bot.m_Mood == EMood::Rage ? Time * 0.8f : Time;
+}
+
+// a hand on a mouse: the aim turns towards the target instead of jumping there,
+// and the feet don't change direction several times a second
+void CBotManager::Humanize(SBot &Bot)
+{
+	const int Now = Server()->Tick();
+	CNetObj_PlayerInput Output = Bot.m_Input;
+
+	const vec2 Wanted(Output.m_TargetX, Output.m_TargetY);
+	if(length(Wanted) > 1)
+	{
+		const float Target = std::atan2(Wanted.y, Wanted.x);
+		const float Diff = std::remainder(Target - Bot.m_AimAngle, 2 * pi);
+		// a shot or a hook goes where it was meant to, that's the final flick
+		const bool Press = (Output.m_Fire != Bot.m_Sent.m_Fire && (Output.m_Fire & 1)) || (Output.m_Hook && !Bot.m_Sent.m_Hook);
+		const float Speed = 0.07f + 0.13f * Bot.m_Skill; // radians per tick
+		Bot.m_AimAngle += Press ? Diff : std::clamp(Diff, -Speed, Speed);
+		const float Length = maximum(length(Wanted), 60.0f);
+		Output.m_TargetX = round_to_int(std::cos(Bot.m_AimAngle) * Length);
+		Output.m_TargetY = round_to_int(std::sin(Bot.m_AimAngle) * Length);
+	}
+
+	if(!Bot.m_Climbing && Output.m_Direction && Bot.m_Sent.m_Direction && Output.m_Direction != Bot.m_Sent.m_Direction)
+	{
+		if(Now < Bot.m_TurnTick + Server()->TickSpeed() / 4)
+			Output.m_Direction = Bot.m_Sent.m_Direction;
+		else
+			Bot.m_TurnTick = Now;
+	}
+	Bot.m_Sent = Output;
+}
+
 void CBotManager::Idle(SBot &Bot)
 {
 	Bot.m_Input.m_Direction = 0;
@@ -354,6 +395,12 @@ bool CBotManager::Navigate(SBot &Bot, CIcCharacter *pCharacter, vec2 Goal, bool 
 
 	Bot.m_StuckTicks = distance(Pos, Bot.m_LastPos) < 2 ? Bot.m_StuckTicks + 1 : 0;
 	Bot.m_LastPos = Pos;
+
+	if(Fly(Bot, pCharacter, Waypoint))
+	{
+		Bot.m_Climbing = true;
+		return Input.m_Hook;
+	}
 
 	Bot.m_Climbing = !Direct && Climb(Bot, pCharacter);
 	if(Bot.m_Climbing)
