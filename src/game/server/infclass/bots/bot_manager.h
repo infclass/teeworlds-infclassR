@@ -65,6 +65,8 @@ private:
 		std::vector<int> m_Path; // tile indices from the bot to its target
 		int m_NextPlan;
 		vec2 m_Anchor; // where the hook is aimed
+		int m_SideStep; // -1 or 1 while walking out from under a ledge
+		int m_SideStepUntil;
 	};
 
 	CGameContext *GameServer() const;
@@ -105,6 +107,7 @@ private:
 	bool HasSupport(int x, int y) const;
 	void FindPath(vec2 From, vec2 To, std::vector<int> &Path) const;
 	vec2 NextWaypoint(const std::vector<int> &Path, vec2 Pos, vec2 Target) const;
+	int LedgeSide(vec2 Pos, vec2 Waypoint) const;
 	bool FindHookPoint(vec2 Pos, vec2 Waypoint, vec2 *pAnchor) const;
 
 	CIcGameController *m_pController;

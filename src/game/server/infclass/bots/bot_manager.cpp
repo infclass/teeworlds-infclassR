@@ -350,6 +350,24 @@ bool CBotManager::Navigate(SBot &Bot, CIcCharacter *pCharacter, vec2 Goal, bool 
 	Bot.m_StuckTicks = distance(Pos, Bot.m_LastPos) < 2 ? Bot.m_StuckTicks + 1 : 0;
 	Bot.m_LastPos = Pos;
 
+	// under a ledge: walk out first, neither hook nor jump help here
+	if(!Direct)
+	{
+		if(const int Side = LedgeSide(Pos, Waypoint))
+		{
+			Bot.m_SideStep = Side;
+			Bot.m_SideStepUntil = Now + TickSpeed / 4; // a bit further than the very edge
+		}
+		if(Now < Bot.m_SideStepUntil)
+		{
+			Bot.m_HookUntil = 0;
+			Input.m_Hook = 0;
+			Input.m_Jump = 0;
+			Input.m_Direction = Bot.m_SideStep;
+			return false;
+		}
+	}
+
 	// pull ourselves towards the next point of the path
 	if(!Input.m_Hook && Now > Bot.m_HookUntil + TickSpeed / 5)
 	{

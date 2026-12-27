@@ -164,6 +164,48 @@ vec2 CBotManager::NextWaypoint(const std::vector<int> &Path, vec2 Pos, vec2 Targ
 	return TileCenter(Path[minimum(Closest + 1, (int)Path.size() - 1)], Width);
 }
 
+// -1 or 1 if the bot is under a ledge and has to step aside before it can go up, 0 otherwise
+int CBotManager::LedgeSide(vec2 Pos, vec2 Waypoint) const
+{
+	CCollision *pCollision = GameServer()->Collision();
+	if(Waypoint.y > Pos.y - 48)
+		return 0;
+
+	// how high is the ceiling right above the tee (both of its edges)
+	const auto Blocked = [&](float x, float Height) {
+		return pCollision->CheckPoint(vec2(x - 13, Pos.y - Height)) || pCollision->CheckPoint(vec2(x + 13, Pos.y - Height));
+	};
+	float Ledge = 0;
+	for(float Height = 32; Height <= 192 && !Ledge; Height += 16)
+	{
+		if(Blocked(Pos.x, Height))
+			Ledge = Height;
+	}
+	if(!Ledge || Waypoint.y > Pos.y - Ledge)
+		return 0;
+
+	// the closest place to the side from which the way up is open, towards the waypoint first
+	const int First = Waypoint.x < Pos.x ? -1 : 1;
+	bool aWall[2] = {false, false};
+	for(int Step = 1; Step <= 8; Step++)
+	{
+		for(int i = 0; i < 2; i++)
+		{
+			const int Side = i == 0 ? First : -First;
+			const float x = Pos.x + Side * Step * 24.0f;
+			aWall[i] = aWall[i] || pCollision->CheckPoint(vec2(x + Side * 13, Pos.y));
+			if(aWall[i])
+				continue;
+			bool Open = true;
+			for(float Height = 32; Height <= Ledge + 64 && Open; Height += 16)
+				Open = !Blocked(x, Height);
+			if(Open)
+				return Side;
+		}
+	}
+	return 0;
+}
+
 // a hookable spot above that brings the bot closer to the waypoint
 bool CBotManager::FindHookPoint(vec2 Pos, vec2 Waypoint, vec2 *pAnchor) const
 {
@@ -178,6 +220,11 @@ bool CBotManager::FindHookPoint(vec2 Pos, vec2 Waypoint, vec2 *pAnchor) const
 		if(!pCollision->IntersectLine(Pos, End, &Hit) || Hit.y > Pos.y - 40)
 			continue;
 		if(pCollision->GetPhysicsTile(round_to_int(Hit.x), round_to_int(Hit.y)) == EZonePhysics::NoHook)
+			continue;
+
+		// hanging under a ledge gets nowhere: from the anchor the way must be open
+		const vec2 Hang = Hit + normalize(Pos - Hit) * 24.0f;
+		if(pCollision->IntersectLine(Hang, Waypoint))
 			continue;
 
 		const float Distance = distance(Hit, Waypoint);
