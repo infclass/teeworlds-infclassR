@@ -18,12 +18,16 @@ static const char *const s_apNickStart[] = {"xX", "pro", "mr", "n0", "i", "ez", 
 static const char *const s_apNickCore[] = {"pelmen", "kotik", "scope", "tee", "zombi", "borsh", "lag", "toxic", "banan", "kirpich", "snusmum", "gg"};
 static const char *const s_apNickEnd[] = {"Xx", "228", "_1337", "YT", "uwu", "ik", "2008", "_", "xd", ""};
 
-static const char *const s_apHello[] = {"всем ку", "я тут ненадолго", "кто тут главный? уже я", "ку, не бейте"};
-static const char *const s_apKill[] = {"ez", "попался)", "теперь ты с нами", "мозги вкусные", "не убежал хех"};
-static const char *const s_apPlayfulKill[] = {"обнимашки!", "не плачь, у нас печеньки", "салочки, ты водишь"};
-static const char *const s_apRage[] = {"ДА КАК ТАК", "ВСЁ. Я ЗЛОЙ.", "АААААА", "это был лаг!!!", "щас всех сожру"};
-static const char *const s_apFocus[] = {"...", "так. ладно.", "сейчас серьезно.", "я тебя вижу."};
-static const char *const s_apCalmDown[] = {"фух, отпустило", "ладно, проехали", "я спокоен. почти"};
+static const char *const s_apHello[] = {"hi all", "sup", "who's the boss here? me", "hello, dont shoot pls"};
+static const char *const s_apKill[] = {"ez", "got u", "welcome to the team", "yummy brains", "u cant run lol"};
+static const char *const s_apPlayfulKill[] = {"hugs!", "dont cry, we have cookies", "tag, ur it"};
+static const char *const s_apHumanKill[] = {"ez", "boom", "go back to ur grave", "nice try zombie"};
+static const char *const s_apInfected[] = {"nooo", "bruh", "ok i'm a zombie now", "who was supposed to cover me??"};
+static const char *const s_apRage[] = {"ARE U KIDDING ME", "THATS IT. IM MAD", "AAAAAA", "LAG!!!", "im gonna eat u all"};
+static const char *const s_apFocus[] = {"...", "ok. enough.", "now im serious", "i see u"};
+static const char *const s_apCalmDown[] = {"phew", "ok whatever", "im calm. almost"};
+static const char *const s_apGg[] = {"gg", "gg", "gg wp", "GG"};
+static const char *const s_apNotGg[] = {"NOT gg", "not gg at all", "bg. very bg", "no gg for u"};
 
 static float Rand() { return random_float(); }
 
@@ -73,6 +77,21 @@ void CBotManager::OnRoundStart()
 	{
 		if(m_aBots[i].m_Active)
 			NewIdentity(i);
+	}
+}
+
+void CBotManager::OnRoundEnd()
+{
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		if(!m_aBots[i].m_Active)
+			continue;
+
+		m_aBots[i].m_NextChat = 0;
+		if(m_aBots[i].m_Mood == EMood::Rage)
+			SAY(i, s_apNotGg, 0.5f);
+		else
+			SAY(i, s_apGg, 0.5f);
 	}
 }
 
@@ -160,7 +179,7 @@ void CBotManager::Say(int ClientId, const char *const *ppLines, int NumLines, fl
 	if(Server()->Tick() < Bot.m_NextChat || Rand() > Chance)
 		return;
 
-	Bot.m_NextChat = Server()->Tick() + Server()->TickSpeed() * 8;
+	Bot.m_NextChat = Server()->Tick() + Server()->TickSpeed() * 15;
 	GameServer()->SendChat(ClientId, CGameContext::CHAT_ALL, ppLines[random_int(0, NumLines - 1)]);
 }
 
@@ -169,7 +188,8 @@ void CBotManager::SetMood(int ClientId, EMood Mood, float Seconds)
 	SBot &Bot = m_aBots[ClientId];
 	Bot.m_Mood = Mood;
 	Bot.m_MoodUntil = Server()->Tick() + (int)(Server()->TickSpeed() * Seconds);
-	Bot.m_NextChat = 0; // a mood change is a warning, it must be heard
+	if(Mood != EMood::Calm)
+		Bot.m_NextChat = 0; // a mood change is a warning, it must be heard
 
 	switch(Mood)
 	{
@@ -185,19 +205,22 @@ void CBotManager::SetMood(int ClientId, EMood Mood, float Seconds)
 		GameServer()->SendEmoticon(ClientId, EMOTICON_HEARTS);
 		break;
 	case EMood::Calm:
-		SAY(ClientId, s_apCalmDown, 0.6f);
+		SAY(ClientId, s_apCalmDown, 0.15f);
 		break;
 	}
 }
 
-CIcCharacter *CBotManager::FindTarget(vec2 From) const
+// closest living character of one team
+CIcCharacter *CBotManager::FindClosest(int ClientId, vec2 From, bool Infected, bool RealOnly) const
 {
 	CIcCharacter *pBest = nullptr;
 	float BestDistance = 0;
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
+		if(i == ClientId || (RealOnly && Server()->ClientIsBot(i)))
+			continue;
 		CIcCharacter *pCharacter = m_pController->GetCharacter(i);
-		if(!pCharacter || !pCharacter->IsAlive() || !pCharacter->IsHuman())
+		if(!pCharacter || !pCharacter->IsAlive() || pCharacter->IsInfected() != Infected)
 			continue;
 
 		const float Distance = distance(From, pCharacter->GetPos());
@@ -216,18 +239,16 @@ void CBotManager::Think(int ClientId, CIcPlayer *pPlayer)
 	const int Now = Server()->Tick();
 	CIcCharacter *pCharacter = pPlayer->GetCharacter();
 	const bool Alive = pCharacter && pCharacter->IsAlive();
-
-	// bots are always zombies
-	if(Alive && m_pController->IsInfectionStarted() && pCharacter->IsHuman())
-	{
-		pPlayer->KillCharacter();
-		pPlayer->StartInfection();
-		Bot.m_WasAlive = false;
-		return;
-	}
+	const bool Infected = pPlayer->IsInfected();
 
 	// events
-	if(Bot.m_WasAlive && !Alive && pPlayer->IsInfected())
+	if(Bot.m_WasHuman && Infected)
+	{
+		SAY(ClientId, s_apInfected, 0.6f);
+		Bot.m_WasAlive = false;
+		Bot.m_Path.clear();
+	}
+	else if(Bot.m_WasAlive && !Alive && Infected)
 	{
 		Bot.m_DeathStreak++;
 		if(Bot.m_DeathStreak >= 3 - (Bot.m_Temper > 0.6f ? 1 : 0))
@@ -240,6 +261,7 @@ void CBotManager::Think(int ClientId, CIcPlayer *pPlayer)
 			Bot.m_DeathStreak = 0;
 		}
 	}
+	Bot.m_WasHuman = Alive && !Infected;
 	Bot.m_WasAlive = Alive;
 
 	if(pPlayer->GetKills() > Bot.m_LastKills)
@@ -248,7 +270,9 @@ void CBotManager::Think(int ClientId, CIcPlayer *pPlayer)
 		if(Bot.m_Mood == EMood::Calm && Rand() < Bot.m_Playful)
 			SetMood(ClientId, EMood::Cheerful, 8);
 
-		if(Bot.m_Playful > 0.6f)
+		if(!Infected)
+			SAY(ClientId, s_apHumanKill, 0.1f + Bot.m_Cocky * 0.2f);
+		else if(Bot.m_Playful > 0.6f)
 			SAY(ClientId, s_apPlayfulKill, 0.7f);
 		else
 			SAY(ClientId, s_apKill, 0.3f + Bot.m_Cocky * 0.6f);
@@ -258,10 +282,13 @@ void CBotManager::Think(int ClientId, CIcPlayer *pPlayer)
 	if(Bot.m_Mood != EMood::Calm && Now > Bot.m_MoodUntil)
 		SetMood(ClientId, EMood::Calm, 0);
 
+	CNetObj_PlayerInput &Input = Bot.m_Input;
 	if(!Alive)
 	{
 		// press fire to respawn
-		Bot.m_Input.m_Fire = (Bot.m_Input.m_Fire + 1) & INPUT_STATE_MASK;
+		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+		Bot.m_Path.clear();
+		Bot.m_BestDistance = -1;
 		return;
 	}
 
@@ -270,78 +297,180 @@ void CBotManager::Think(int ClientId, CIcPlayer *pPlayer)
 	else if(Bot.m_Mood == EMood::Rage || Bot.m_Mood == EMood::Focused)
 		pCharacter->SetEmote(EMOTE_ANGRY, Now + Server()->TickSpeed());
 
-	Move(Bot, pCharacter);
+	// release the buttons, a new action needs a new press
+	if(Input.m_Fire & 1)
+		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+
+	if(pCharacter->IsInfected())
+		PlayZombie(ClientId, pCharacter);
+	else
+		PlayHuman(ClientId, pCharacter);
 }
 
-void CBotManager::Move(SBot &Bot, CIcCharacter *pCharacter)
+void CBotManager::PlayZombie(int ClientId, CIcCharacter *pCharacter)
+{
+	SBot &Bot = m_aBots[ClientId];
+	const int Now = Server()->Tick();
+	const vec2 Pos = pCharacter->GetPos();
+	CNetObj_PlayerInput &Input = Bot.m_Input;
+	CIcCharacter *pTarget = FindClosest(ClientId, Pos, false, false);
+	if(!pTarget)
+	{
+		Idle(Bot);
+		return;
+	}
+
+	const bool Rage = Bot.m_Mood == EMood::Rage;
+	const vec2 Delta = pTarget->GetPos() - Pos;
+	const float Distance = length(Delta);
+	const bool Visible = !GameServer()->Collision()->IntersectLine(Pos, pTarget->GetPos());
+
+	// no progress for a long time: give up on this route and respawn
+	if(Visible || Bot.m_BestDistance < 0 || Distance < Bot.m_BestDistance - 64)
+	{
+		Bot.m_BestDistance = Distance;
+		Bot.m_ProgressTick = Now;
+	}
+	else if(Now > Bot.m_ProgressTick + Server()->TickSpeed() * 15)
+	{
+		Bot.m_BestDistance = -1;
+		Bot.m_WasAlive = false; // not a death to get upset about
+		pCharacter->GetPlayer()->KillCharacter(WEAPON_SELF);
+		return;
+	}
+
+	const bool Hooking = Navigate(Bot, pCharacter, pTarget->GetPos(), Visible && Distance < 250);
+
+	// grab the human with the hook
+	const float GrabChance = Bot.m_Mood == EMood::Focused ? 0.1f : Rage ? 0.05f : 0.02f;
+	if(!Hooking && Visible && Distance > 90 && Distance < 370 && Now > Bot.m_HookUntil + Server()->TickSpeed() / 5 && Rand() < GrabChance)
+	{
+		Bot.m_Anchor = pTarget->GetPos();
+		Bot.m_HookUntil = Now + (int)(Server()->TickSpeed() * 0.7f);
+		Input.m_Hook = 1;
+	}
+
+	const vec2 Aim = Input.m_Hook ? Bot.m_Anchor - Pos : Delta + Bot.m_AimError;
+	Input.m_TargetX = round_to_int(Aim.x);
+	Input.m_TargetY = round_to_int(Aim.y);
+
+	// hammer
+	const float Reach = Rage ? 110.0f : 70.0f; // in rage they swing too early
+	if(Distance < Reach)
+		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+}
+
+void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
+{
+	SBot &Bot = m_aBots[ClientId];
+	const int Now = Server()->Tick();
+	const vec2 Pos = pCharacter->GetPos();
+	CNetObj_PlayerInput &Input = Bot.m_Input;
+	CIcCharacter *pZombie = FindClosest(ClientId, Pos, true, false);
+	const float Distance = pZombie ? distance(Pos, pZombie->GetPos()) : 0;
+	const bool Visible = pZombie && !GameServer()->Collision()->IntersectLine(Pos, pZombie->GetPos());
+
+	// where to go: away from a close zombie, otherwise stick to the real players
+	bool Hooking = false;
+	if(Visible && Distance < 220)
+	{
+		const float Side = pZombie->GetPos().x > Pos.x ? -1.0f : 1.0f;
+		Hooking = Navigate(Bot, pCharacter, Pos + vec2(Side * 250, -100), true);
+	}
+	else
+	{
+		CIcCharacter *pFriend = FindClosest(ClientId, Pos, false, true);
+		if(!pFriend)
+			pFriend = FindClosest(ClientId, Pos, false, false);
+		if(pFriend && distance(Pos, pFriend->GetPos()) > 160)
+			Hooking = Navigate(Bot, pCharacter, pFriend->GetPos(), false);
+		else
+			Idle(Bot);
+	}
+
+	if(Hooking)
+	{
+		Input.m_TargetX = round_to_int(Bot.m_Anchor.x - Pos.x);
+		Input.m_TargetY = round_to_int(Bot.m_Anchor.y - Pos.y);
+		return;
+	}
+
+	if(!Visible || Distance > 500)
+		return;
+
+	if(Now >= Bot.m_NextThink)
+	{
+		const float Error = Bot.m_Mood == EMood::Focused ? 10.0f : Bot.m_Mood == EMood::Rage ? 160.0f : 60.0f;
+		Bot.m_AimError = vec2(Rand() - 0.5f, Rand() - 0.5f) * Error;
+		Bot.m_NextThink = Now + Server()->TickSpeed() / 3;
+	}
+
+	const vec2 Aim = pZombie->GetPos() - Pos + Bot.m_AimError;
+	Input.m_TargetX = round_to_int(Aim.x);
+	Input.m_TargetY = round_to_int(Aim.y);
+	const int Weapon = ChooseWeapon(pCharacter, Distance);
+	Input.m_WantedWeapon = Weapon + 1;
+	if(pCharacter->GetActiveWeapon() == Weapon && Now % 5 == 0)
+		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+}
+
+// only weapons that hurt zombies: for some classes the laser or grenade builds things instead
+int CBotManager::ChooseWeapon(CIcCharacter *pCharacter, float Distance) const
+{
+	const auto Ready = [&](int Weapon) { return pCharacter->HasWeapon(Weapon) && pCharacter->GetAmmo(static_cast<EWeapon>(Weapon)) != 0; };
+	const EPlayerClass Class = pCharacter->GetPlayerClass();
+
+	if(Distance < 60)
+		return WEAPON_HAMMER;
+	if((Class == EPlayerClass::Sniper || Class == EPlayerClass::Looper) && Ready(WEAPON_LASER))
+		return WEAPON_LASER;
+	if(Distance < 300 && Ready(WEAPON_SHOTGUN))
+		return WEAPON_SHOTGUN;
+	if(Ready(WEAPON_GUN))
+		return WEAPON_GUN;
+	return WEAPON_HAMMER;
+}
+
+void CBotManager::Idle(SBot &Bot)
+{
+	Bot.m_Input.m_Direction = 0;
+	Bot.m_Input.m_Jump = 0;
+	Bot.m_Input.m_Hook = 0;
+}
+
+// walk, jump and hook towards the goal; returns true while the hook needs the aim
+bool CBotManager::Navigate(SBot &Bot, CIcCharacter *pCharacter, vec2 Goal, bool Direct)
 {
 	const int Now = Server()->Tick();
 	const int TickSpeed = Server()->TickSpeed();
 	const vec2 Pos = pCharacter->GetPos();
 	CNetObj_PlayerInput &Input = Bot.m_Input;
-	CIcCharacter *pTarget = pCharacter->IsInfected() ? FindTarget(Pos) : nullptr;
-
-	// release fire, a hit needs a new press
-	if(Input.m_Fire & 1)
-		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
-
-	if(!pTarget)
-	{
-		Input.m_Direction = 0;
-		Input.m_Jump = 0;
-		Input.m_Hook = 0;
-		return;
-	}
-
 	const bool Rage = Bot.m_Mood == EMood::Rage;
 	const bool Focused = Bot.m_Mood == EMood::Focused;
-	const vec2 Delta = pTarget->GetPos() - Pos;
-	const float Distance = length(Delta);
-
-	const bool Visible = !GameServer()->Collision()->IntersectLine(Pos, pTarget->GetPos());
 
 	if(Now >= Bot.m_NextPlan)
 	{
-		FindPath(Pos, pTarget->GetPos(), Bot.m_Path);
+		FindPath(Pos, Goal, Bot.m_Path);
 		Bot.m_NextPlan = Now + (Focused ? TickSpeed / 5 : TickSpeed / 2);
+		Bot.m_AimError = vec2(Rand() - 0.5f, Rand() - 0.5f) * (Focused ? 0.0f : Rage ? 120.0f : 40.0f);
 	}
 
-	// reaction time and aim accuracy depend on the mood
-	if(Now >= Bot.m_NextThink)
-	{
-		const float Error = Focused ? 0.0f : Rage ? 120.0f : 40.0f;
-		Bot.m_AimError = vec2(Rand() - 0.5f, Rand() - 0.5f) * Error;
-		Bot.m_NextThink = Now + (Focused ? TickSpeed / 10 : TickSpeed / 3);
-	}
-
-	const vec2 Waypoint = Visible && Distance < 250 ? pTarget->GetPos() : NextWaypoint(Bot.m_Path, Pos, pTarget->GetPos());
+	const vec2 Waypoint = Direct ? Goal : NextWaypoint(Bot.m_Path, Pos, Goal);
 	const vec2 ToWaypoint = Waypoint - Pos;
 
 	Bot.m_StuckTicks = distance(Pos, Bot.m_LastPos) < 2 ? Bot.m_StuckTicks + 1 : 0;
 	Bot.m_LastPos = Pos;
 
-	// hook: either grab the human or pull ourselves towards the next point of the path
-	const bool CanHook = !Input.m_Hook && Now > Bot.m_HookUntil + TickSpeed / 5;
-	if(CanHook)
+	// pull ourselves towards the next point of the path
+	if(!Input.m_Hook && Now > Bot.m_HookUntil + TickSpeed / 5)
 	{
-		const float GrabChance = Focused ? 0.1f : Rage ? 0.05f : 0.02f;
-		if(Visible && Distance > 90 && Distance < 370 && Rand() < GrabChance)
-		{
-			Bot.m_Anchor = pTarget->GetPos();
-			Bot.m_HookUntil = Now + (int)(TickSpeed * 0.7f);
-		}
-		else if((ToWaypoint.y < -70 || Bot.m_StuckTicks > TickSpeed / 2) && FindHookPoint(Pos, Waypoint, &Bot.m_Anchor))
-		{
+		if((ToWaypoint.y < -70 || Bot.m_StuckTicks > TickSpeed / 2) && FindHookPoint(Pos, Waypoint, &Bot.m_Anchor))
 			Bot.m_HookUntil = Now + (int)(TickSpeed * 0.8f);
-		}
 	}
 	else if(distance(Pos, Bot.m_Anchor) < 50)
 		Bot.m_HookUntil = minimum(Bot.m_HookUntil, Now);
 	Input.m_Hook = Now < Bot.m_HookUntil;
 
-	const vec2 Aim = Input.m_Hook ? Bot.m_Anchor - Pos : Delta + Bot.m_AimError;
-	Input.m_TargetX = round_to_int(Aim.x);
-	Input.m_TargetY = round_to_int(Aim.y);
 	Input.m_Direction = ToWaypoint.x > 8 ? 1 : ToWaypoint.x < -8 ? -1 : 0;
 
 	CCollision *pCollision = GameServer()->Collision();
@@ -363,8 +492,5 @@ void CBotManager::Move(SBot &Bot, CIcCharacter *pCharacter)
 		Bot.m_NextJump = Now + TickSpeed / 3;
 	}
 
-	// hammer
-	const float Reach = Rage ? 110.0f : 70.0f; // in rage they swing too early
-	if(Distance < Reach && !(Input.m_Fire & 1))
-		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+	return Input.m_Hook;
 }

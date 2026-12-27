@@ -13,7 +13,7 @@ class CIcCharacter;
 class CGameContext;
 class IServer;
 
-// Server-side zombie bots: they join as normal players, but their input is generated here.
+// Server-side bots: they join as normal players, but their input is generated here.
 class CBotManager
 {
 public:
@@ -21,6 +21,7 @@ public:
 
 	void Tick();
 	void OnRoundStart();
+	void OnRoundEnd();
 
 private:
 	enum class EMood
@@ -48,6 +49,9 @@ private:
 		int m_DeathStreak;
 		int m_LastKills;
 		bool m_WasAlive;
+		bool m_WasHuman;
+		float m_BestDistance;
+		int m_ProgressTick;
 		vec2 m_LastPos;
 		int m_StuckTicks;
 		vec2 m_AimError;
@@ -68,10 +72,14 @@ private:
 	void NewIdentity(int ClientId);
 
 	void Think(int ClientId, CIcPlayer *pPlayer);
-	void Move(SBot &Bot, CIcCharacter *pCharacter);
+	void PlayZombie(int ClientId, CIcCharacter *pCharacter);
+	void PlayHuman(int ClientId, CIcCharacter *pCharacter);
+	int ChooseWeapon(CIcCharacter *pCharacter, float Distance) const;
+	static void Idle(SBot &Bot);
+	bool Navigate(SBot &Bot, CIcCharacter *pCharacter, vec2 Goal, bool Direct);
 	void SetMood(int ClientId, EMood Mood, float Seconds);
 	void Say(int ClientId, const char *const *ppLines, int NumLines, float Chance);
-	CIcCharacter *FindTarget(vec2 From) const;
+	CIcCharacter *FindClosest(int ClientId, vec2 From, bool Infected, bool RealOnly) const;
 
 	// navigation (navigation.cpp)
 	bool IsFree(int x, int y) const;

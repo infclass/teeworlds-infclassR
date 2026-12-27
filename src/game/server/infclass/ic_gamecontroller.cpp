@@ -2859,6 +2859,9 @@ void CIcGameController::EndRound(ERoundEndReason Reason)
 			NumHumans, Seconds, m_RoundCount + 1, Config()->m_SvRoundsPerMap, pRoundType);
 		Console()->Print(IConsole::OUTPUT_LEVEL_DEBUG, "game", aBuf);
 	}
+	if(Reason == ERoundEndReason::FINISHED)
+		m_Bots.OnRoundEnd();
+
 	ResetFinalExplosion();
 	IGameController::EndRound();
 
