@@ -1312,7 +1312,9 @@ bool CMapConverter::CreateMap(const char *pFilename)
 		Item.m_OffsetX = 0;
 		Item.m_OffsetY = 0;
 		Item.m_StartLayer = m_NumLayers;
-		Item.m_NumLayers = 1;
+		// the game layer itself is added by CopyLayers(); newer clients reject a
+		// map where two groups claim the same layer
+		Item.m_NumLayers = 0;
 		Item.m_UseClipping = 0;
 		Item.m_ClipX = 0;
 		Item.m_ClipY = 0;
