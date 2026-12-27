@@ -88,7 +88,9 @@ private:
 	// human classes (humans.cpp)
 	void ChooseClass(CIcPlayer *pPlayer);
 	bool HumanGoal(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pZombie, vec2 *pGoal);
-	bool UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pZombie);
+	bool UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pZombie, CIcCharacter *pIncoming);
+	bool PlaceTrap(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pIncoming);
+	bool IsNarrow(vec2 Pos) const;
 	bool BuildWall(int ClientId, CIcCharacter *pCharacter, float Distance);
 	CIcCharacter *FindPatient(int ClientId, vec2 From) const;
 
@@ -99,11 +101,14 @@ private:
 
 	// navigation (navigation.cpp)
 	bool IsFree(int x, int y) const;
+	bool CanClimbTo(int x, int y) const;
+	bool HasSupport(int x, int y) const;
 	void FindPath(vec2 From, vec2 To, std::vector<int> &Path) const;
 	vec2 NextWaypoint(const std::vector<int> &Path, vec2 Pos, vec2 Target) const;
 	bool FindHookPoint(vec2 Pos, vec2 Waypoint, vec2 *pAnchor) const;
 
 	CIcGameController *m_pController;
+	mutable std::vector<signed char> m_vClimb; // per tile cache of CanClimbTo, -1 is unknown
 	SBot m_aBots[MAX_CLIENTS] = {};
 };
 

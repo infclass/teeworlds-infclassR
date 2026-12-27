@@ -71,6 +71,7 @@ void CBotManager::Tick()
 
 void CBotManager::OnRoundStart()
 {
+	m_vClimb.clear(); // the map may have changed
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
 		if(m_aBots[i].m_Active)
@@ -220,6 +221,8 @@ CIcCharacter *CBotManager::FindClosest(int ClientId, vec2 From, bool Infected, b
 		CIcCharacter *pCharacter = m_pController->GetCharacter(i);
 		if(!pCharacter || !pCharacter->IsAlive() || pCharacter->IsInfected() != Infected)
 			continue;
+		if(pCharacter->IsInvisible()) // nobody can see a hidden ghost
+			continue;
 
 		const float Distance = distance(From, pCharacter->GetPos());
 		if(!pBest || Distance < BestDistance)
@@ -355,6 +358,8 @@ bool CBotManager::Navigate(SBot &Bot, CIcCharacter *pCharacter, vec2 Goal, bool 
 	}
 	else if(distance(Pos, Bot.m_Anchor) < 50)
 		Bot.m_HookUntil = minimum(Bot.m_HookUntil, Now);
+	else if(Input.m_Hook && ToWaypoint.y < -40 && pCharacter->Velocity().y < -2 && Now == Bot.m_HookUntil - 1)
+		Bot.m_HookUntil += TickSpeed / 5; // still being pulled up, keep holding
 	Input.m_Hook = Now < Bot.m_HookUntil;
 
 	Input.m_Direction = ToWaypoint.x > 8 ? 1 : ToWaypoint.x < -8 ? -1 : 0;
@@ -372,7 +377,9 @@ bool CBotManager::Navigate(SBot &Bot, CIcCharacter *pCharacter, vec2 Goal, bool 
 	{
 		Input.m_Jump = 0;
 	}
-	else if(Now >= Bot.m_NextJump && (Wall || Gap || Above || Clumsy || Bot.m_StuckTicks > TickSpeed))
+	else if(Now >= Bot.m_NextJump && (Wall || Gap || Above || Clumsy || Bot.m_StuckTicks > TickSpeed) &&
+		// keep the second jump for the top of the first one
+		(Grounded || pCharacter->Velocity().y > -1 || Clumsy))
 	{
 		Input.m_Jump = 1;
 		Bot.m_NextJump = Now + TickSpeed / 3;

@@ -32,6 +32,45 @@ bool CBotManager::IsFree(int x, int y) const
 	return Zone != ZONE_DAMAGE_DEATH && Zone != ZONE_DAMAGE_DEATH_INFECTED;
 }
 
+// can a tee get up to this tile: by jumping from ground below, or by hooking something above
+bool CBotManager::CanClimbTo(int x, int y) const
+{
+	CCollision *pMap = GameServer()->Collision();
+	if((int)m_vClimb.size() != pMap->GetWidth() * pMap->GetHeight())
+		m_vClimb.assign(pMap->GetWidth() * pMap->GetHeight(), -1);
+	signed char &Known = m_vClimb[y * pMap->GetWidth() + x];
+	if(Known < 0)
+		Known = HasSupport(x, y);
+	return Known;
+}
+
+bool CBotManager::HasSupport(int x, int y) const
+{
+	CCollision *pCollision = GameServer()->Collision();
+	const vec2 Center(x * TILE + TILE / 2, y * TILE + TILE / 2);
+
+	// two jumps reach about eight tiles above a floor (the side of a wall is not a floor)
+	for(int Side = -1; Side <= 1; Side++)
+	{
+		for(int i = 1; i <= 8; i++)
+		{
+			const vec2 Below = Center + vec2(Side * TILE, i * TILE);
+			if(pCollision->CheckPoint(Below) && !pCollision->CheckPoint(Below - vec2(0, TILE)))
+				return true;
+		}
+	}
+
+	// the hook: straight up and to the sides
+	for(const vec2 &Dir : {vec2(0, -1), vec2(-0.5f, -0.87f), vec2(0.5f, -0.87f), vec2(-0.87f, -0.5f), vec2(0.87f, -0.5f)})
+	{
+		vec2 Hit;
+		if(pCollision->IntersectLine(Center, Center + Dir * 340.0f, &Hit) &&
+			pCollision->GetPhysicsTile(round_to_int(Hit.x), round_to_int(Hit.y)) != EZonePhysics::NoHook)
+			return true;
+	}
+	return false;
+}
+
 // A* over map tiles; climbing and flying cost more than walking and falling
 void CBotManager::FindPath(vec2 From, vec2 To, std::vector<int> &Path) const
 {
@@ -74,9 +113,9 @@ void CBotManager::FindPath(vec2 From, vec2 To, std::vector<int> &Path) const
 
 			float Price = 1.0f;
 			if(aStep[1] < 0)
-				Price = Solid(nx - 2, ny) || Solid(nx + 2, ny) || Solid(nx - 1, ny) || Solid(nx + 1, ny) || Solid(nx, ny - 4) ? 2.0f : 5.0f;
+				Price = CanClimbTo(nx, ny) ? 2.0f : 30.0f; // flying through empty air is a last resort
 			else if(aStep[1] == 0 && !Solid(nx, ny + 1) && !Solid(nx, ny + 2))
-				Price = 2.0f;
+				Price = CanClimbTo(nx, ny) ? 2.0f : 6.0f;
 
 			const int Next = ny * Width + nx;
 			const float Cost = vCost[Index] + Price;
