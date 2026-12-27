@@ -77,6 +77,10 @@ private:
 		// human-like hands
 		CNetObj_PlayerInput m_Sent; // what the game gets
 		float m_AimAngle;
+		int m_PendingPress; // a shot waiting for the hand to arrive
+		float m_PendingAngle;
+		int m_PendingWeapon;
+		int m_BigTurnTick;
 		int m_SeenTick; // since when an enemy is in sight
 		int m_ReachTick; // since when a victim is in hammer reach
 		int m_TurnTick;
@@ -139,6 +143,7 @@ private:
 
 	// climbing planner (planner.cpp)
 	static SMove MoveByIndex(int Index);
+	int AimTicks(const SBot &Bot, const SMove &Move) const;
 	static void ApplyMove(const SMove &Move, int Step, CNetObj_PlayerInput &Input);
 	static int BusyTicks(const SMove &Move);
 	float PathScore(const std::vector<int> &Path, int From, vec2 Pos) const;
@@ -151,6 +156,11 @@ private:
 	void Humanize(SBot &Bot);
 	bool AvoidOwnBombs(int ClientId, CIcCharacter *pCharacter, vec2 *pAway);
 	bool Fly(SBot &Bot, CIcCharacter *pCharacter, vec2 Waypoint);
+
+	// the human team as a whole (team.cpp)
+	void UpdateTeam();
+	int Climbs(const std::vector<int> &Path) const;
+	bool PickCamp(vec2 TeamCenter, vec2 *pCamp) const;
 
 	// wandering (humans.cpp)
 	void Roam(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pFriend);
@@ -166,6 +176,11 @@ private:
 
 	CIcGameController *m_pController;
 	std::vector<std::pair<int, SMove>> m_vGoodMoves; // start tile and a move that worked from there
+	vec2 m_Camp = vec2(0, 0); // where the human bots gather
+	bool m_HasCamp = false;
+	int m_CampTick = 0; // when it was chosen
+	int m_RetreatTick = 0;
+	int m_NumHumans = 0;
 	int m_ThinkBudget = 0; // moves the planner may still try in this tick
 	mutable std::vector<signed char> m_vClimb; // per tile cache of CanClimbTo, -1 is unknown
 	SBot m_aBots[MAX_CLIENTS] = {};

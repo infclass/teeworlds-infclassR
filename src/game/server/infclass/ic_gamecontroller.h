@@ -228,6 +228,7 @@ public:
 	void SetInfectionDelay(int Seconds);
 
 	bool IsSpawnable(vec2 Pos, EZoneTele TeleZoneIndex);
+	const std::vector<vec2> &InfectedSpawns() const { return m_avSpawnPoints[0]; }
 
 	const ClientsArray &GetValidNinjaTargets() const { return m_NinjaTargets; }
 

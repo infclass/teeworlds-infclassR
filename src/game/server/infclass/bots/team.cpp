@@ -1,0 +1,188 @@
+// What the human bots decide together: where to hold out and when to run.
+#include "bot_manager.h"
+
+#include <base/math.h>
+#include <engine/server.h>
+#include <game/collision.h>
+#include <game/server/gamecontext.h>
+#include <game/server/infclass/entities/ic_character.h>
+#include <game/server/infclass/ic_gamecontroller.h>
+
+#include <algorithm>
+#include <iterator>
+
+static const char *const s_apRetreat[] = {"fall back!", "RUN", "this place is lost, move", "new spot, follow me", "nope nope nope"};
+
+// steps of a way that go up where there is nothing to jump from
+int CBotManager::Climbs(const std::vector<int> &Path) const
+{
+	const int Width = GameServer()->Collision()->GetWidth();
+	int Result = 0;
+	for(int i = 1; i < (int)Path.size(); i++)
+	{
+		const int x = Path[i] % Width;
+		const int y = Path[i] / Width;
+		if(y < Path[i - 1] / Width && IsFree(x, y + 1) && IsFree(x, y + 2) && IsFree(x, y + 3) && IsFree(x, y + 4))
+			Result++;
+	}
+	return Result;
+}
+
+// far from where zombies come from and where they are now, not too far to get to
+bool CBotManager::PickCamp(vec2 TeamCenter, vec2 *pCamp) const
+{
+	CCollision *pCollision = GameServer()->Collision();
+	std::vector<vec2> vZombies;
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		const CIcCharacter *pCharacter = m_pController->GetCharacter(i);
+		if(pCharacter && pCharacter->IsAlive() && pCharacter->IsInfected())
+			vZombies.push_back(pCharacter->GetPos());
+	}
+
+	std::vector<std::pair<float, vec2>> vSpots;
+	for(int Try = 0; Try < 3000 && vSpots.size() < 250; Try++)
+	{
+		const int x = random_int(1, pCollision->GetWidth() - 2);
+		const int y = random_int(1, pCollision->GetHeight() - 2);
+		const vec2 Spot(x * 32.0f + 16, y * 32.0f + 14);
+		// a tee has to stand there
+		if(!IsFree(x, y) || !IsFree(x, y - 1) || !pCollision->CheckPoint(Spot + vec2(0, 32)))
+			continue;
+
+		float FromSpawn = 1400;
+		for(const vec2 &Spawn : m_pController->InfectedSpawns())
+			FromSpawn = minimum(FromSpawn, distance(Spot, Spawn));
+		if(FromSpawn < 500) // never camp at the zombie spawn
+			continue;
+		float FromZombie = 900;
+		for(const vec2 &Zombie : vZombies)
+			FromZombie = minimum(FromZombie, distance(Spot, Zombie));
+
+		float Score = FromSpawn + FromZombie - distance(Spot, TeamCenter) * 0.4f;
+		if(IsNarrow(Spot))
+			Score += 250; // easier to hold
+		vSpots.emplace_back(Score, Spot);
+	}
+	std::sort(vSpots.begin(), vSpots.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+
+	// the best one we can walk to without going through the zombies
+	bool Found = false;
+	float BestScore = 0;
+	std::vector<int> Path;
+	for(int i = 0; i < minimum((int)vSpots.size(), 12); i++)
+	{
+		FindPath(TeamCenter, vSpots[i].second, Path);
+		if(Path.empty())
+			continue;
+		float Score = vSpots[i].first - Path.size() * 8.0f - Climbs(Path) * 40.0f;
+
+		// a camp zombies can't get to is no game: the way from their spawn has to be a walk, not alpinism
+		if(!m_pController->InfectedSpawns().empty())
+		{
+			std::vector<int> FromSpawnPath;
+			FindPath(m_pController->InfectedSpawns()[0], vSpots[i].second, FromSpawnPath);
+			if(FromSpawnPath.empty())
+				continue;
+			Score -= Climbs(FromSpawnPath) * 60.0f;
+		}
+		for(const vec2 &Zombie : vZombies)
+		{
+			for(int Node : Path)
+			{
+				const vec2 Point((Node % pCollision->GetWidth()) * 32.0f + 16, (Node / pCollision->GetWidth()) * 32.0f + 16);
+				if(distance(Point, Zombie) < 200)
+				{
+					Score -= 400;
+					break;
+				}
+			}
+		}
+		if(!Found || Score > BestScore)
+		{
+			Found = true;
+			BestScore = Score;
+			*pCamp = vSpots[i].second;
+		}
+	}
+	return Found;
+}
+
+void CBotManager::UpdateTeam()
+{
+	const int Now = Server()->Tick();
+	const int TickSpeed = Server()->TickSpeed();
+
+	std::vector<CIcCharacter *> vHumans;
+	CIcCharacter *pLeader = nullptr; // a real player
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		CIcCharacter *pCharacter = m_pController->GetCharacter(i);
+		if(!pCharacter || !pCharacter->IsAlive() || pCharacter->IsInfected())
+			continue;
+		vHumans.push_back(pCharacter);
+		if(!Server()->ClientIsBot(i))
+			pLeader = pCharacter;
+	}
+	const bool Lost = (int)vHumans.size() < m_NumHumans;
+	m_NumHumans = vHumans.size();
+	if(vHumans.empty())
+		return;
+
+	int Zombies = 0;
+	int Defenders = 0;
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		const CIcCharacter *pCharacter = m_pController->GetCharacter(i);
+		if(!pCharacter || !pCharacter->IsAlive() || !m_HasCamp || distance(pCharacter->GetPos(), m_Camp) > 380)
+			continue;
+		if(pCharacter->IsInfected())
+			Zombies += !pCharacter->IsInvisible();
+		else
+			Defenders++;
+	}
+	const bool Overrun = Zombies >= 2 && (Zombies > Defenders || (Lost && Zombies >= Defenders / 2));
+
+	// bots stay with a real player, unless the place he is in is falling
+	const bool Retreating = m_RetreatTick && Now < m_RetreatTick + TickSpeed * 12;
+	if(pLeader && !Overrun && !Retreating)
+	{
+		m_Camp = pLeader->GetPos();
+		m_HasCamp = true;
+		return;
+	}
+	if(m_HasCamp && !(Overrun && Now > m_CampTick + TickSpeed * 4))
+		return;
+
+	// the middle of the team: whoever has the most friends around
+	const CIcCharacter *pCenter = vHumans[0];
+	int Most = -1;
+	for(const CIcCharacter *pHuman : vHumans)
+	{
+		const int Friends = std::count_if(vHumans.begin(), vHumans.end(), [&](const CIcCharacter *pOther) { return distance(pOther->GetPos(), pHuman->GetPos()) < 400; });
+		if(Friends > Most)
+		{
+			Most = Friends;
+			pCenter = pHuman;
+		}
+	}
+
+	vec2 Camp;
+	if(!PickCamp(pCenter->GetPos(), &Camp))
+		return;
+	if(m_HasCamp)
+	{
+		m_RetreatTick = Now;
+		for(const CIcCharacter *pHuman : vHumans)
+		{
+			if(Server()->ClientIsBot(pHuman->GetCid()))
+			{
+				SAY(pHuman->GetCid(), s_apRetreat, 1.0f);
+				break;
+			}
+		}
+	}
+	m_Camp = Camp;
+	m_HasCamp = true;
+	m_CampTick = Now;
+}

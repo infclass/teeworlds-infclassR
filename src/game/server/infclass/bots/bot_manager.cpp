@@ -47,6 +47,8 @@ void CBotManager::Tick()
 {
 	m_ThinkBudget = 60;
 	UpdateBotCount();
+	if(Server()->Tick() % Server()->TickSpeed() == 0)
+		UpdateTeam();
 
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
@@ -75,6 +77,7 @@ void CBotManager::OnRoundStart()
 {
 	m_vClimb.clear(); // the map may have changed
 	m_vGoodMoves.clear();
+	m_HasCamp = false;
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
 		if(m_aBots[i].m_Active)
@@ -335,26 +338,70 @@ float CBotManager::ReactionTime(const SBot &Bot) const
 	return Bot.m_Mood == EMood::Focused ? Time * 0.6f : Bot.m_Mood == EMood::Rage ? Time * 0.8f : Time;
 }
 
-// a hand on a mouse: the aim turns towards the target instead of jumping there,
-// and the feet don't change direction several times a second
+// a hand on a mouse: the aim glides to the target and buttons that need
+// the aim are pressed only when it got there; feet don't twitch either
 void CBotManager::Humanize(SBot &Bot)
 {
 	const int Now = Server()->Tick();
 	CNetObj_PlayerInput Output = Bot.m_Input;
+	float MaxStep = 0.09f + 0.09f * Bot.m_Skill; // radians per tick
 
-	const vec2 Wanted(Output.m_TargetX, Output.m_TargetY);
-	if(length(Wanted) > 1)
+	const vec2 Wanted(Bot.m_Input.m_TargetX, Bot.m_Input.m_TargetY);
+	const float Length = maximum(length(Wanted), 60.0f);
+	float Target = length(Wanted) > 1 ? std::atan2(Wanted.y, Wanted.x) : Bot.m_AimAngle;
+	bool Fire = Bot.m_Input.m_Fire & 1; // Think releases it every tick, so this is a new press
+
+	// hooks of a tried move are aimed in advance, the rest has to wait for the hand
+	if(!Bot.m_Climbing)
 	{
-		const float Target = std::atan2(Wanted.y, Wanted.x);
-		const float Diff = std::remainder(Target - Bot.m_AimAngle, 2 * pi);
-		// a shot or a hook goes where it was meant to, that's the final flick
-		const bool Press = (Output.m_Fire != Bot.m_Sent.m_Fire && (Output.m_Fire & 1)) || (Output.m_Hook && !Bot.m_Sent.m_Hook);
-		const float Speed = 0.07f + 0.13f * Bot.m_Skill; // radians per tick
-		Bot.m_AimAngle += Press ? Diff : std::clamp(Diff, -Speed, Speed);
-		const float Length = maximum(length(Wanted), 60.0f);
-		Output.m_TargetX = round_to_int(std::cos(Bot.m_AimAngle) * Length);
-		Output.m_TargetY = round_to_int(std::sin(Bot.m_AimAngle) * Length);
+		if(Fire && !Bot.m_PendingPress && absolute(std::remainder(Target - Bot.m_AimAngle, 2 * pi)) > 0.3f)
+		{
+			Bot.m_PendingPress = Now;
+			Bot.m_PendingAngle = Target;
+			Bot.m_PendingWeapon = Bot.m_Input.m_WantedWeapon;
+		}
+		if(Output.m_Hook && !Bot.m_Sent.m_Hook && absolute(std::remainder(Target - Bot.m_AimAngle, 2 * pi)) > 0.3f)
+			Output.m_Hook = 0;
 	}
+
+	bool Important = Fire || Bot.m_Input.m_Hook || Bot.m_Climbing;
+	if(Bot.m_PendingPress)
+	{
+		Target = Bot.m_PendingAngle;
+		Output.m_WantedWeapon = Bot.m_PendingWeapon;
+		Important = true;
+		Fire = absolute(std::remainder(Target - Bot.m_AimAngle, 2 * pi)) < 0.3f || Now > Bot.m_PendingPress + Server()->TickSpeed() / 2;
+		if(Fire)
+			Bot.m_PendingPress = 0;
+	}
+
+	float Diff = std::remainder(Target - Bot.m_AimAngle, 2 * pi);
+	// a far look to the other side has to be wanted for a moment, no flailing around
+	if(Important || absolute(Diff) < 1.2f)
+		Bot.m_BigTurnTick = 0;
+	else if(!Bot.m_BigTurnTick)
+		Bot.m_BigTurnTick = Now;
+	if(Bot.m_BigTurnTick && Now < Bot.m_BigTurnTick + Server()->TickSpeed() / 5)
+		Diff = 0;
+
+	// fast in the middle of the turn, slow at its end
+	float Ease = 0.22f;
+	if(Important) // a quick, but still continuous, flick
+		MaxStep *= 2, Ease = 0.4f;
+	const bool Press = Fire || (Output.m_Hook && !Bot.m_Sent.m_Hook);
+	if(Press && absolute(Diff) <= 0.35f) // the last bit, so the shot goes where it was meant to
+		Bot.m_AimAngle = Target;
+	else if(absolute(Diff) > 0.04f)
+		Bot.m_AimAngle = std::remainder(Bot.m_AimAngle + std::clamp(Diff * Ease, -MaxStep, MaxStep), 2 * pi);
+	Output.m_TargetX = round_to_int(std::cos(Bot.m_AimAngle) * Length);
+	Output.m_TargetY = round_to_int(std::sin(Bot.m_AimAngle) * Length);
+
+	// the bot keeps its own count of presses and releases
+	Output.m_Fire = Bot.m_Sent.m_Fire;
+	if(Output.m_Fire & 1)
+		Output.m_Fire = (Output.m_Fire + 1) & INPUT_STATE_MASK;
+	if(Fire)
+		Output.m_Fire = (Output.m_Fire + 1) & INPUT_STATE_MASK;
 
 	if(!Bot.m_Climbing && Output.m_Direction && Bot.m_Sent.m_Direction && Output.m_Direction != Bot.m_Sent.m_Direction)
 	{

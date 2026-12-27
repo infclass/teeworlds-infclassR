@@ -48,6 +48,14 @@ CBotManager::SMove CBotManager::MoveByIndex(int Index)
 	return Move;
 }
 
+// how long the mouse needs to get to the hook of a move
+int CBotManager::AimTicks(const SBot &Bot, const SMove &Move) const
+{
+	if(Move.m_HookStart < 0)
+		return 1;
+	return 4 + (int)(absolute(std::remainder(Move.m_Angle - Bot.m_AimAngle, 2 * pi)) * 7);
+}
+
 // the controls of a move at its n-th tick, used both to try it and to do it
 void CBotManager::ApplyMove(const SMove &Move, int Step, CNetObj_PlayerInput &Input)
 {
@@ -58,6 +66,9 @@ void CBotManager::ApplyMove(const SMove &Move, int Step, CNetObj_PlayerInput &In
 	const int Since = Step - Move.m_HookStart;
 	Input.m_Hook = Move.m_HookStart >= 0 && Since >= 0 && Since / (Hold + 4) < Move.m_Repeat && Since % (Hold + 4) < Hold;
 	if(Input.m_Hook)
+	{
+	}
+	if(Move.m_HookStart >= 0)
 	{
 		Input.m_TargetX = round_to_int(std::cos(Move.m_Angle) * 200);
 		Input.m_TargetY = round_to_int(std::sin(Move.m_Angle) * 200);
@@ -172,6 +183,15 @@ bool CBotManager::Climb(SBot &Bot, CIcCharacter *pCharacter)
 		const int Step = Now - Bot.m_MoveStart;
 		const SMove &Move = Bot.m_Move;
 		const int Busy = BusyTicks(Move);
+		if(Step < 0)
+		{
+			// turn the mouse first
+			ApplyMove(Move, 0, Input);
+			Input.m_Direction = 0;
+			Input.m_Jump = 0;
+			Input.m_Hook = 0;
+			return true;
+		}
 		if(Step < MAX_STEPS && !(Step > Busy && pCharacter->IsGrounded()))
 		{
 			ApplyMove(Move, Step, Input);
@@ -218,7 +238,7 @@ bool CBotManager::Climb(SBot &Bot, CIcCharacter *pCharacter)
 			if(Bot.m_Skill > 0.35f && Start == Tile && TestMove(Bot, pCharacter, Move) >= Bot.m_BestScore && Bot.m_Found)
 			{
 				Bot.m_Candidate = -1;
-				Bot.m_MoveStart = Now + 1;
+				Bot.m_MoveStart = Now + AimTicks(Bot, Bot.m_Move);
 				return true;
 			}
 		}
@@ -257,6 +277,6 @@ bool CBotManager::Climb(SBot &Bot, CIcCharacter *pCharacter)
 	if(m_vGoodMoves.size() >= 300)
 		m_vGoodMoves.erase(m_vGoodMoves.begin());
 	m_vGoodMoves.emplace_back((int)(Pos.y / TILE) * GameServer()->Collision()->GetWidth() + (int)(Pos.x / TILE), Bot.m_Move);
-	Bot.m_MoveStart = Now + 1;
+	Bot.m_MoveStart = Now + AimTicks(Bot, Bot.m_Move);
 	return true;
 }

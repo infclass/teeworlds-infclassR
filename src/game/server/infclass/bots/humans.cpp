@@ -181,13 +181,19 @@ void CBotManager::Roam(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pFr
 	if(Now >= Bot.m_NextRoam)
 	{
 		// whoever has built a wall stays behind it
-		vec2 Center = pFriend ? pFriend->GetPos() : Pos;
-		float Range = 320;
+		vec2 Center = m_HasCamp ? m_Camp : pFriend ? pFriend->GetPos() : Pos;
+		float Range = 240;
 		CGameWorld *pWorld = pCharacter->GameWorld();
 		if(CEngineerWall *pWall = FindOwn<CEngineerWall>(pWorld, ClientId))
-			Center = pWall->GetPos(), Range = 130;
+		{
+			if(distance(pWall->GetPos(), Center) < 450)
+				Center = pWall->GetPos(), Range = 130;
+		}
 		else if(CLooperWall *pLooperWall = FindOwn<CLooperWall>(pWorld, ClientId))
-			Center = pLooperWall->GetPos(), Range = 130;
+		{
+			if(distance(pLooperWall->GetPos(), Center) < 450)
+				Center = pLooperWall->GetPos(), Range = 130;
+		}
 
 		Bot.m_Roam = Pos;
 		for(int Try = 0; Try < 8; Try++)
@@ -536,6 +542,12 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 		const float Side = pZombie->GetPos().x > Pos.x ? -1.0f : 1.0f;
 		Hooking = Navigate(Bot, pCharacter, Pos + vec2(Side * 250, -100), true);
 	}
+	else if(m_HasCamp && distance(Pos, m_Camp) > 280 && !Ninja)
+	{
+		// to the team; no time to plan jumps with a zombie on the heels
+		Bot.m_NoClimb = Bot.m_NoClimb && Distance < 250;
+		Hooking = Navigate(Bot, pCharacter, m_Camp, false);
+	}
 	else if(HumanGoal(ClientId, pCharacter, pZombie, &Goal))
 	{
 		Hooking = Navigate(Bot, pCharacter, Goal, false);
@@ -543,15 +555,8 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	else
 	{
 		CIcCharacter *pFriend = FindClosest(ClientId, Pos, false, true);
-		if(!pFriend)
-			pFriend = FindClosest(ClientId, Pos, false, false);
-		if(pFriend && distance(Pos, pFriend->GetPos()) > 420)
-			Hooking = Navigate(Bot, pCharacter, pFriend->GetPos(), false);
-		else
-		{
-			Roam(ClientId, pCharacter, pFriend);
-			Hooking = Bot.m_Input.m_Hook;
-		}
+		Roam(ClientId, pCharacter, pFriend);
+		Hooking = Bot.m_Input.m_Hook;
 	}
 
 	if(Bot.m_Climbing)
