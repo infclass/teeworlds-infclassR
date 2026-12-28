@@ -6,6 +6,7 @@
 #include <game/infclass/damage_type.h>
 #include <game/generated/protocol.h>
 
+#include <unordered_map>
 #include <vector>
 
 #define SAY(Cid, Lines, Chance) Say(Cid, Lines, (int)std::size(Lines), Chance)
@@ -46,6 +47,43 @@ private:
 		int m_HookEnd;
 		int m_Repeat; // the hook is thrown again this many times, to climb walls
 		float m_Angle;
+	};
+
+	// one tick of a recorded run
+	struct SFrame
+	{
+		int m_Direction;
+		int m_Jump;
+		int m_Hook;
+		int m_TargetX;
+		int m_TargetY;
+	};
+
+	// a way a real player got from one place to another (teach.cpp)
+	struct SRoute
+	{
+		vec2 m_Pos;
+		vec2 m_Vel;
+		int m_From; // tiles
+		int m_To;
+		int m_BadUntil; // bots failed it lately
+		std::vector<SFrame> m_vFrames;
+	};
+
+	// what a real player is doing right now, while recording
+	struct SRecorder
+	{
+		struct SMoment
+		{
+			SFrame m_Frame;
+			vec2 m_Pos;
+			vec2 m_Vel;
+			bool m_Grounded;
+		};
+		bool m_Active = false;
+		std::vector<SMoment> m_vMoments;
+		int m_Takeoff = -1; // index of the first moment in the air
+		int m_NumSaved = 0;
 	};
 
 	struct SBot
@@ -99,6 +137,12 @@ private:
 		int m_PathFrom;
 		int m_NextClimb;
 
+		// repeating a recorded run
+		int m_Route; // index + 1, 0: none
+		int m_RouteStep;
+		bool m_Replay; // the aim comes from a human, don't smooth it again
+		int m_NextRoute;
+
 		// wandering while nothing happens
 		vec2 m_Roam;
 		int m_NextRoam;
@@ -128,6 +172,28 @@ private:
 	void SetMood(int ClientId, EMood Mood, float Seconds);
 	void Say(int ClientId, const char *const *ppLines, int NumLines, float Chance);
 	CIcCharacter *FindClosest(int ClientId, vec2 From, bool Infected, bool RealOnly) const;
+
+	// learning from the players (teach.cpp)
+	void UpdateTeaching();
+	void Command(int ClientId, const char *pCommand);
+	void Record(int ClientId);
+	void SaveRoute(int ClientId, int Start, int End);
+	void LoadMapData();
+	void SaveMapData() const;
+	int TileOf(vec2 Pos) const;
+	void AddRouteIndex(int Route);
+	bool Replay(SBot &Bot, CIcCharacter *pCharacter);
+	bool SimulateRoute(CIcCharacter *pCharacter, const SRoute &Route, float Twist, vec2 *pEnd) const;
+	bool FollowRoute(SBot &Bot, CIcCharacter *pCharacter, vec2 *pWaypoint);
+
+	std::vector<SRoute> m_vRoutes;
+	std::unordered_multimap<int, int> m_RoutesFrom; // start tile -> route
+	std::vector<vec2> m_vMarks; // places a player called good for a boom flight
+	std::vector<bool> m_vTrail; // tiles players went through
+	SRecorder m_aRecorders[MAX_CLIENTS];
+	char m_aLoadedMap[128] = "";
+	bool m_Unsaved = false;
+	int m_aCommandTick[MAX_CLIENTS] = {};
 
 	// chat about what happens around (reactions.cpp)
 	void UpdateReactions();

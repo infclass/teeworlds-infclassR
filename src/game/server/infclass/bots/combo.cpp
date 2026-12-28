@@ -11,6 +11,7 @@
 #include <game/server/infclass/ic_gamecontroller.h>
 #include <game/server/player.h>
 
+#include <algorithm>
 #include <iterator>
 
 static const char *const s_apCall[] = {"jump on me!", "hop on, i launch you", "get on my head", "rocket service, hop in"};
@@ -39,7 +40,7 @@ bool CBotManager::HumanAbove(vec2 From) const
 		if(!pHuman || !pHuman->IsAlive() || pHuman->IsInfected())
 			continue;
 		const vec2 Delta = pHuman->GetPos() - From;
-		if(Delta.y < -130 && Delta.y > -900 && absolute(Delta.x) < 450)
+		if(Delta.y < -100 && Delta.y > -1000 && absolute(Delta.x) < 600)
 			return true;
 	}
 	return false;
@@ -49,6 +50,22 @@ bool CBotManager::HumanAbove(vec2 From) const
 bool CBotManager::FindLaunchSpot(vec2 From, vec2 *pSpot) const
 {
 	CCollision *pCollision = GameServer()->Collision();
+
+	// places the players marked come first, their word is enough
+	float BestMark = 1000;
+	for(const vec2 &Mark : m_vMarks)
+	{
+		if(distance(From, Mark) >= BestMark)
+			continue;
+		if(HumanAbove(Mark))
+		{
+			BestMark = distance(From, Mark);
+			*pSpot = Mark;
+		}
+	}
+	if(BestMark < 1000)
+		return true;
+
 	const int FromX = (int)(From.x / 32);
 	const int FromY = (int)(From.y / 32);
 	for(int Step = 0; Step <= 24; Step++)
@@ -84,11 +101,12 @@ bool CBotManager::FindLaunchSpot(vec2 From, vec2 *pSpot) const
 void CBotManager::AskPlayerForRide(int Boomer)
 {
 	const vec2 Pos = m_pController->GetCharacter(Boomer)->GetPos();
-	if(!HumanAbove(Pos) || GameServer()->Collision()->IntersectLine(Pos, Pos + vec2(0, -160)))
+	const bool Marked = std::any_of(m_vMarks.begin(), m_vMarks.end(), [&](const vec2 &Mark) { return distance(Mark, Pos) < 100; });
+	if(!HumanAbove(Pos) || (!Marked && GameServer()->Collision()->IntersectLine(Pos, Pos + vec2(0, -96))))
 		return;
 
 	int Best = -1;
-	float BestDistance = 450;
+	float BestDistance = 700;
 	for(int j = 0; j < MAX_CLIENTS; j++)
 	{
 		const CIcCharacter *pJumper = m_aBots[j].m_Active ? m_pController->GetCharacter(j) : nullptr;
@@ -96,7 +114,7 @@ void CBotManager::AskPlayerForRide(int Boomer)
 			pJumper->GetPlayerClass() == EPlayerClass::Boomer || m_aBots[j].m_Mood == EMood::Rage)
 			continue;
 		const float Distance = distance(Pos, pJumper->GetPos());
-		if(Distance < BestDistance && !GameServer()->Collision()->IntersectLine(Pos, pJumper->GetPos()))
+		if(Distance < BestDistance)
 		{
 			Best = j;
 			BestDistance = Distance;
@@ -181,6 +199,22 @@ void CBotManager::UpdateCombo()
 	};
 	auto Zombie = [&](int i) { return m_aBots[i].m_Active ? AnyZombie(i) : nullptr; };
 
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		CPlayer *pPlayer = GameServer()->m_apPlayers[i];
+		const CIcCharacter *pCharacter = m_pController->GetCharacter(i);
+		if(m_Jumper < 0 && pPlayer && !Server()->ClientIsBot(i) && pCharacter && pCharacter->IsAlive() && pCharacter->GetPlayerClass() == EPlayerClass::Boomer &&
+			pPlayer->m_LastEmoticon == EMOTICON_HEARTS && pPlayer->m_LastEmote == Now - 1)
+		{
+			AskPlayerForRide(i);
+			if(m_Jumper >= 0)
+			{
+				m_Agreed = true;
+				GameServer()->SendEmoticon(m_Jumper, EMOTICON_HEARTS);
+			}
+		}
+	}
+
 	AnswerLaunchRequests();
 
 	if(m_Jumper >= 0)
@@ -249,7 +283,7 @@ void CBotManager::UpdateCombo()
 			continue;
 		std::vector<int> Path;
 		FindPath(Pos, Spot, Path);
-		if(distance(Pos, Spot) > 48 && (Path.empty() || Path.size() > 30))
+		if(distance(Pos, Spot) > 48 && (Path.empty() || Path.size() > 80))
 			continue;
 
 		for(int j = 0; j < MAX_CLIENTS; j++)
@@ -329,7 +363,7 @@ bool CBotManager::PlayCombo(int ClientId, CIcCharacter *pCharacter)
 			m_LaunchSpot = OnTop ? Pos : pOther->GetPos();
 
 		// walk to the launch spot and wait there
-		if(distance(Pos, m_LaunchSpot) > 40)
+		if(distance(Pos, m_LaunchSpot) > (m_Requested ? 48 : 40))
 		{
 			Navigate(Bot, pCharacter, m_LaunchSpot, false);
 			return true;
@@ -356,18 +390,24 @@ bool CBotManager::PlayCombo(int ClientId, CIcCharacter *pCharacter)
 				GameServer()->SendEmoticon(ClientId, EMOTICON_QUESTION);
 			return true;
 		}
-		if(absolute(Delta.x) > 3)
-			Input.m_Direction = Delta.x > 0 ? 1 : -1;
+		const float Want = Delta.x - pCharacter->Velocity().x * 4;
+		if(absolute(Want) > 4)
+			Input.m_Direction = Want > 0 ? 1 : -1;
 		// hop onto the head
-		if(absolute(Delta.x) < 90 && Delta.y < 20 && pCharacter->IsGrounded())
+		if(absolute(Delta.x) < 90 && absolute(Delta.x) > 10 && Delta.y < 20 && pCharacter->IsGrounded())
 			Input.m_Jump = Now % 10 < 5;
 		if(absolute(Delta.x) < 24 && Delta.y > 15 && Delta.y < 75)
 			m_OnHeadTick = Now;
 		return true;
 	}
 
+	// right under the friend (or the caller), braking in time
+	const float Off = (m_Requested ? Delta.x : m_LaunchSpot.x - Pos.x) - pCharacter->Velocity().x * 4;
+	if(absolute(Off) > 4)
+		Input.m_Direction = Off > 0 ? 1 : -1;
+
 	// the boomer goes off when the friend is right on top
-	if(absolute(Delta.x) < 30 && Delta.y < -12 && Delta.y > -75)
+	if(absolute(Delta.x) < 12 && Delta.y < -12 && Delta.y > -75)
 	{
 		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 		Bot.m_WasAlive = false;

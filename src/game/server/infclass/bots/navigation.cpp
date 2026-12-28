@@ -103,6 +103,20 @@ void CBotManager::FindPath(vec2 From, vec2 To, std::vector<int> &Path) const
 
 		const int x = Index % Width;
 		const int y = Index / Width;
+		const auto Relax = [&](int Next, float Cost) {
+			if(vCost[Next] >= 0 && vCost[Next] <= Cost)
+				return;
+			vCost[Next] = Cost;
+			vParent[Next] = Index;
+			Open.push({Cost + absolute(Next % Width - GoalX) + absolute(Next / Width - GoalY), Next});
+		};
+		const auto [First, Last] = m_RoutesFrom.equal_range(Index);
+		for(auto It = First; It != Last; ++It)
+		{
+			const SRoute &Route = m_vRoutes[It->second];
+			if(Server()->Tick() >= Route.m_BadUntil)
+				Relax(Route.m_To, vCost[Index] + Route.m_vFrames.size() / 6.0f);
+		}
 		const int aaStep[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
 		for(const auto &aStep : aaStep)
 		{
@@ -113,18 +127,18 @@ void CBotManager::FindPath(vec2 From, vec2 To, std::vector<int> &Path) const
 
 			float Price = 1.0f;
 			if(aStep[1] < 0)
-				Price = CanClimbTo(nx, ny) ? 2.0f : 30.0f; // flying through empty air is a last resort
+			{
+				// an easy jump from the floor, or a climb that needs the hook
+				const bool Low = Solid(nx, ny + 1) || Solid(nx, ny + 2) || Solid(nx, ny + 3) || Solid(nx, ny + 4);
+				Price = Low ? 2.0f : CanClimbTo(nx, ny) ? 5.0f : 30.0f; // flying through empty air is a last resort
+			}
 			else if(aStep[1] == 0 && !Solid(nx, ny + 1) && !Solid(nx, ny + 2))
 				Price = CanClimbTo(nx, ny) ? 2.0f : 6.0f;
 
 			const int Next = ny * Width + nx;
-			const float Cost = vCost[Index] + Price;
-			if(vCost[Next] >= 0 && vCost[Next] <= Cost)
-				continue;
-
-			vCost[Next] = Cost;
-			vParent[Next] = Index;
-			Open.push({Cost + absolute(nx - GoalX) + absolute(ny - GoalY), Next});
+			if(!m_vTrail.empty() && m_vTrail[Next])
+				Price *= 0.6f; // players go this way
+			Relax(Next, vCost[Index] + Price);
 		}
 	}
 
@@ -152,7 +166,13 @@ vec2 CBotManager::NextWaypoint(const std::vector<int> &Path, vec2 Pos, vec2 Targ
 			Closest = i;
 	}
 
-	const int Last = minimum(Closest + 10, (int)Path.size() - 1);
+	int Last = minimum(Closest + 10, (int)Path.size() - 1);
+	// don't look past the start of a recorded jump
+	for(int i = Closest; i < Last; i++)
+	{
+		if(absolute(Path[i + 1] % Width - Path[i] % Width) + absolute(Path[i + 1] / Width - Path[i] / Width) > 1)
+			Last = i;
+	}
 	for(int i = Last; i > Closest + 1; i--)
 	{
 		const vec2 Point = TileCenter(Path[i], Width);

@@ -52,6 +52,7 @@ void CBotManager::Tick()
 		UpdateTeam();
 	UpdateCombo();
 	UpdateReactions();
+	UpdateTeaching();
 
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
@@ -261,6 +262,7 @@ void CBotManager::ChooseClass(CIcPlayer *pPlayer)
 void CBotManager::Think(int ClientId, CIcPlayer *pPlayer)
 {
 	m_aBots[ClientId].m_Climbing = false;
+	m_aBots[ClientId].m_Replay = false;
 	SBot &Bot = m_aBots[ClientId];
 	const int Now = Server()->Tick();
 	CIcCharacter *pCharacter = pPlayer->GetCharacter();
@@ -352,6 +354,14 @@ void CBotManager::Humanize(SBot &Bot)
 {
 	const int Now = Server()->Tick();
 	CNetObj_PlayerInput Output = Bot.m_Input;
+	if(Bot.m_Replay)
+	{
+		Bot.m_AimAngle = std::atan2((float)Output.m_TargetY, (float)Output.m_TargetX);
+		Output.m_Fire = Bot.m_Sent.m_Fire;
+		Bot.m_PendingPress = 0;
+		Bot.m_Sent = Output;
+		return;
+	}
 	float MaxStep = 0.09f + 0.09f * Bot.m_Skill; // radians per tick
 
 	const vec2 Wanted(Bot.m_Input.m_TargetX, Bot.m_Input.m_TargetY);
@@ -445,7 +455,9 @@ bool CBotManager::Navigate(SBot &Bot, CIcCharacter *pCharacter, vec2 Goal, bool 
 		Bot.m_AimError = vec2(Rand() - 0.5f, Rand() - 0.5f) * (Focused ? 0.0f : Rage ? 120.0f : 40.0f);
 	}
 
-	const vec2 Waypoint = Direct ? Goal : NextWaypoint(Bot.m_Path, Pos, Goal);
+	vec2 Waypoint = Direct ? Goal : NextWaypoint(Bot.m_Path, Pos, Goal);
+	if(!Direct && FollowRoute(Bot, pCharacter, &Waypoint))
+		return Input.m_Hook;
 	const vec2 ToWaypoint = Waypoint - Pos;
 
 	Bot.m_StuckTicks = distance(Pos, Bot.m_LastPos) < 2 ? Bot.m_StuckTicks + 1 : 0;

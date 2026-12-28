@@ -2149,6 +2149,12 @@ void CGameContext::OnSayNetMessage(const CNetMsg_Cl_Say *pMsg, int ClientId, con
 	if(Length == 0 || (pMsg->m_pMessage[0] != '/' && (g_Config.m_SvSpamprotection && pPlayer->m_LastChat && pPlayer->m_LastChat + Server()->TickSpeed() * ((31 + Length) / 32) > Server()->Tick())))
 		return;
 
+	if(pMsg->m_pMessage[0] == '!')
+	{
+		str_copy(pPlayer->m_aBotCommand, pMsg->m_pMessage + 1);
+		pPlayer->m_BotCommandTick = Server()->Tick();
+	}
+
 	// bot boomers come when a zombie asks for it
 	for(const char *pWord : {"launch", "boom me", "подкинь", "взорви"})
 	{
