@@ -18,6 +18,8 @@ static const char *const s_apAgree[] = {"ok!", "lets fly", "coming", "do it"};
 static const char *const s_apRefuse[] = {"nah", "do it yourself", "not today", "i walk alone", "im not your rocket"};
 static const char *const s_apAsk[] = {"launch me? send a <3", "boom me up there? <3 if yes", "can i ride you? send a heart"};
 static const char *const s_apReady[] = {"thx! boom when ready", "im on, do it", "3.. 2.. 1.. you press"};
+static const char *const s_apComing[] = {"omw! jump on my head", "coming, get on me", "ok ok, hop on"};
+static const char *const s_apNoRide[] = {"nah, not now", "busy being angry"};
 static const char *const s_apFly[] = {"WEEEE", "im flyin", "incoming!!", "special delivery"};
 
 void CBotManager::EndCombo(float Pause)
@@ -25,6 +27,7 @@ void CBotManager::EndCombo(float Pause)
 	m_Boomer = m_Jumper = -1;
 	m_AskTick = 0;
 	m_Agreed = false;
+	m_Requested = false;
 	m_NextCombo = Server()->Tick() + (int)(Server()->TickSpeed() * Pause);
 }
 
@@ -113,6 +116,60 @@ void CBotManager::AskPlayerForRide(int Boomer)
 	GameServer()->SendEmoticon(Best, EMOTICON_QUESTION);
 }
 
+// "pls launch" in chat: the nearest bot boomer drops what it does and comes
+void CBotManager::AnswerLaunchRequests()
+{
+	const int Now = Server()->Tick();
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		const CPlayer *pPlayer = GameServer()->m_apPlayers[i];
+		if(!pPlayer || Server()->ClientIsBot(i) || pPlayer->m_LaunchRequestTick <= m_aAnswered[i])
+			continue;
+		m_aAnswered[i] = pPlayer->m_LaunchRequestTick;
+
+		const CIcCharacter *pRider = m_pController->GetCharacter(i);
+		if(!pRider || !pRider->IsAlive() || !pRider->IsInfected())
+			continue;
+
+		int Best = -1;
+		float BestDistance = 0;
+		for(int b = 0; b < MAX_CLIENTS; b++)
+		{
+			const CIcCharacter *pBoomer = m_aBots[b].m_Active ? m_pController->GetCharacter(b) : nullptr;
+			if(!pBoomer || !pBoomer->IsAlive() || !pBoomer->IsInfected() || pBoomer->IsFrozen() || pBoomer->GetPlayerClass() != EPlayerClass::Boomer)
+				continue;
+			const float Distance = distance(pRider->GetPos(), pBoomer->GetPos());
+			if(Best < 0 || Distance < BestDistance)
+			{
+				Best = b;
+				BestDistance = Distance;
+			}
+		}
+		if(Best < 0)
+		{
+			GameServer()->SendChatTarget(i, "No boomer bot is alive right now");
+			continue;
+		}
+
+		m_aBots[Best].m_NextChat = 0; // the player is waiting for an answer
+		if(m_aBots[Best].m_Mood == EMood::Rage && random_float() < 0.5f)
+		{
+			SAY(Best, s_apNoRide, 1.0f);
+			continue;
+		}
+		SAY(Best, s_apComing, 1.0f);
+		GameServer()->SendEmoticon(Best, EMOTICON_HEARTS);
+		m_Boomer = Best;
+		m_Jumper = i;
+		m_Requested = true;
+		m_AskTick = 0;
+		m_LaunchSpot = pRider->GetPos();
+		m_ComboStart = Now;
+		m_LaunchTick = 0;
+		m_OnHeadTick = 0;
+	}
+}
+
 void CBotManager::UpdateCombo()
 {
 	const int Now = Server()->Tick();
@@ -123,6 +180,8 @@ void CBotManager::UpdateCombo()
 		return pCharacter && pCharacter->IsAlive() && pCharacter->IsInfected() && !pCharacter->IsFrozen() ? pCharacter : nullptr;
 	};
 	auto Zombie = [&](int i) { return m_aBots[i].m_Active ? AnyZombie(i) : nullptr; };
+
+	AnswerLaunchRequests();
 
 	if(m_Jumper >= 0)
 	{
@@ -138,7 +197,7 @@ void CBotManager::UpdateCombo()
 			m_LaunchTick = Now;
 			SAY(m_Jumper, s_apFly, 0.7f);
 		}
-		else if(!Zombie(m_Jumper) || !AnyZombie(m_Boomer) || Now > m_ComboStart + TickSpeed * 12)
+		else if(!(m_Requested ? AnyZombie(m_Jumper) : Zombie(m_Jumper)) || !AnyZombie(m_Boomer) || Now > m_ComboStart + TickSpeed * (m_Requested ? 25 : 12))
 			EndCombo(m_AskTick ? 20 : 5);
 		else if(m_AskTick && !m_Agreed && pBoomerPlayer && pBoomerPlayer->m_LastEmoticon == EMOTICON_HEARTS && pBoomerPlayer->m_LastEmote >= m_AskTick)
 		{
@@ -264,6 +323,11 @@ bool CBotManager::PlayCombo(int ClientId, CIcCharacter *pCharacter)
 
 	if(ClientId == m_Boomer)
 	{
+		// whoever called is followed around until he is on top
+		const bool OnTop = absolute(Delta.x) < 30 && Delta.y < -12 && Delta.y > -75;
+		if(m_Requested)
+			m_LaunchSpot = OnTop ? Pos : pOther->GetPos();
+
 		// walk to the launch spot and wait there
 		if(distance(Pos, m_LaunchSpot) > 40)
 		{

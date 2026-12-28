@@ -134,6 +134,7 @@ private:
 	bool FindLaunchSpot(vec2 From, vec2 *pSpot) const;
 	bool HumanAbove(vec2 From) const;
 	void AskPlayerForRide(int Boomer);
+	void AnswerLaunchRequests();
 
 	// human classes (humans.cpp)
 	void ChooseClass(CIcPlayer *pPlayer);
@@ -199,6 +200,8 @@ private:
 	vec2 m_LaunchSpot = vec2(0, 0);
 	int m_AskTick = 0; // a real boomer was asked, waiting for a heart
 	bool m_Agreed = false;
+	bool m_Requested = false; // a real zombie called the boomer
+	int m_aAnswered[MAX_CLIENTS] = {}; // tick of the last request dealt with
 	int m_OnHeadTick = 0; // the last time the jumper was in place
 	int m_ThinkBudget = 0; // moves the planner may still try in this tick
 	mutable std::vector<signed char> m_vClimb; // per tile cache of CanClimbTo, -1 is unknown
