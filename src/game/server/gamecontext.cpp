@@ -2603,6 +2603,7 @@ void CGameContext::OnEmoticonNetMessage(const CNetMsg_Cl_Emoticon *pMsg, int Cli
 		return;
 
 	pPlayer->m_LastEmote = Server()->Tick();
+	pPlayer->m_LastEmoticon = pMsg->m_Emoticon;
 
 	SendEmoticon(ClientId, pMsg->m_Emoticon);
 }

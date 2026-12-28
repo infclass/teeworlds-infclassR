@@ -56,17 +56,49 @@ bool CBotManager::ShouldExplode(int ClientId, vec2 Pos) const
 {
 	int NumClose = 0;
 	int NumAround = 0;
+	bool Behind = false; // behind a wall: no other way to get him
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
 		CIcCharacter *pCharacter = m_pController->GetCharacter(i);
 		if(!pCharacter || !pCharacter->IsAlive() || pCharacter->IsInfected())
 			continue;
 		const float Distance = distance(Pos, pCharacter->GetPos());
-		NumClose += Distance < 90;
+		// the blast goes through thin walls and infects whoever it touches
+		NumClose += Distance < 100;
 		NumAround += Distance < 250;
+		Behind |= Distance < 100 && GameServer()->Collision()->IntersectLine(Pos, pCharacter->GetPos());
 	}
 	// two at once, or a loner; an angry boomer doesn't wait
-	return NumClose >= 2 || (NumClose == 1 && (NumAround == 1 || m_aBots[ClientId].m_Mood == EMood::Rage));
+	return Behind || NumClose >= 2 || (NumClose == 1 && (NumAround == 1 || m_aBots[ClientId].m_Mood == EMood::Rage));
+}
+
+// a place on this side of a wall from which the explosion still reaches the victim
+bool CBotManager::BlastSpot(vec2 From, vec2 Victim, vec2 *pSpot) const
+{
+	CCollision *pCollision = GameServer()->Collision();
+	const int VictimX = (int)(Victim.x / 32);
+	const int VictimY = (int)(Victim.y / 32);
+	bool Found = false;
+	float Best = 0;
+	for(int y = VictimY - 3; y <= VictimY + 3; y++)
+	{
+		for(int x = VictimX - 3; x <= VictimX + 3; x++)
+		{
+			const vec2 Spot(x * 32.0f + 16, y * 32.0f + 14);
+			if(!IsFree(x, y) || !pCollision->CheckPoint(Spot + vec2(0, 32)) || distance(Spot, Victim) > 96 ||
+				!pCollision->IntersectLine(Spot, Victim))
+				continue;
+			// on our side of the wall
+			const float Distance = distance(From, Spot);
+			if((!Found || Distance < Best) && !pCollision->IntersectLine(From, Spot))
+			{
+				Found = true;
+				Best = Distance;
+				*pSpot = Spot;
+			}
+		}
+	}
+	return Found;
 }
 
 void CBotManager::PlayZombie(int ClientId, CIcCharacter *pCharacter)
@@ -132,6 +164,10 @@ void CBotManager::PlayZombie(int ClientId, CIcCharacter *pCharacter)
 	{
 		Goal = pTarget->GetPos() + vec2(Delta.x > 0 ? -200.0f : 200.0f, -200); // bite and fly away
 	}
+
+	// a boomer doesn't need to get around a thin wall, standing next to it is enough
+	if(Class == EPlayerClass::Boomer && !Visible && Distance < 500)
+		BlastSpot(Pos, pTarget->GetPos(), &Goal);
 
 	Bot.m_NoClimb = false;
 	Navigate(Bot, pCharacter, Goal, Direct);

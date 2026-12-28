@@ -131,6 +131,9 @@ private:
 	void UpdateCombo();
 	bool PlayCombo(int ClientId, CIcCharacter *pCharacter);
 	void EndCombo(float Pause);
+	bool FindLaunchSpot(vec2 From, vec2 *pSpot) const;
+	bool HumanAbove(vec2 From) const;
+	void AskPlayerForRide(int Boomer);
 
 	// human classes (humans.cpp)
 	void ChooseClass(CIcPlayer *pPlayer);
@@ -145,6 +148,7 @@ private:
 	CIcCharacter *FindFight(vec2 From) const;
 	CIcCharacter *FindFrozenFriend(int ClientId, vec2 From) const;
 	bool ShouldExplode(int ClientId, vec2 Pos) const;
+	bool BlastSpot(vec2 From, vec2 Victim, vec2 *pSpot) const;
 
 	// climbing planner (planner.cpp)
 	static SMove MoveByIndex(int Index);
@@ -192,6 +196,9 @@ private:
 	int m_ComboStart = 0;
 	int m_LaunchTick = 0; // 0: not exploded yet
 	int m_NextCombo = 0;
+	vec2 m_LaunchSpot = vec2(0, 0);
+	int m_AskTick = 0; // a real boomer was asked, waiting for a heart
+	bool m_Agreed = false;
 	int m_OnHeadTick = 0; // the last time the jumper was in place
 	int m_ThinkBudget = 0; // moves the planner may still try in this tick
 	mutable std::vector<signed char> m_vClimb; // per tile cache of CanClimbTo, -1 is unknown

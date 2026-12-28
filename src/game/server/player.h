@@ -85,6 +85,7 @@ public:
 	int m_LastSetSpectatorMode;
 	int m_LastChangeInfo;
 	int m_LastEmote;
+	int m_LastEmoticon = -1; // bots answer to some of them
 	int m_LastKill;
 	int m_aLastCommands[4];
 	int m_LastCommandPos;
