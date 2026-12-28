@@ -10,6 +10,7 @@
 #include <game/server/infclass/ic_gamecontroller.h>
 #include <game/server/infclass/ic_player.h>
 
+#include <algorithm>
 #include <iterator>
 
 static const char *const s_apNickStart[] = {"xX", "pro", "mr", "n0", "i", "ez", "sad", "mega", "tiny", ""};
@@ -50,6 +51,7 @@ void CBotManager::Tick()
 	if(Server()->Tick() % Server()->TickSpeed() == 0)
 		UpdateTeam();
 	UpdateCombo();
+	UpdateReactions();
 
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
@@ -81,6 +83,9 @@ void CBotManager::OnRoundStart()
 	m_HasCamp = false;
 	m_Boomer = m_Jumper = -1;
 	m_NextCombo = 0;
+	m_NextLaugh = 0;
+	m_NextThanks = 0;
+	std::fill_n(m_aPanicked, MAX_CLIENTS, false);
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
 		if(m_aBots[i].m_Active)

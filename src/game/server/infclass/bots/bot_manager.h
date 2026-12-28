@@ -3,6 +3,7 @@
 
 #include <base/vmath.h>
 #include <engine/shared/protocol.h>
+#include <game/infclass/damage_type.h>
 #include <game/generated/protocol.h>
 
 #include <vector>
@@ -24,6 +25,7 @@ public:
 	void Tick();
 	void OnRoundStart();
 	void OnRoundEnd();
+	void OnDeath(int Victim, EDamageType DamageType, int Killer);
 
 private:
 	enum class EMood
@@ -127,6 +129,10 @@ private:
 	void Say(int ClientId, const char *const *ppLines, int NumLines, float Chance);
 	CIcCharacter *FindClosest(int ClientId, vec2 From, bool Infected, bool RealOnly) const;
 
+	// chat about what happens around (reactions.cpp)
+	void UpdateReactions();
+	void React(int ClientId, const char *const *ppLines, int NumLines, const char *pName, int Emoticon);
+
 	// zombies working in pairs (combo.cpp)
 	void UpdateCombo();
 	bool PlayCombo(int ClientId, CIcCharacter *pCharacter);
@@ -203,6 +209,10 @@ private:
 	bool m_Requested = false; // a real zombie called the boomer
 	int m_aAnswered[MAX_CLIENTS] = {}; // tick of the last request dealt with
 	int m_OnHeadTick = 0; // the last time the jumper was in place
+	int m_NextLaugh = 0;
+	int m_NextThanks = 0; // one "thx" now and then is enough
+	int m_aLastArmor[MAX_CLIENTS] = {}; // to notice being healed
+	bool m_aPanicked[MAX_CLIENTS] = {};
 	int m_ThinkBudget = 0; // moves the planner may still try in this tick
 	mutable std::vector<signed char> m_vClimb; // per tile cache of CanClimbTo, -1 is unknown
 	SBot m_aBots[MAX_CLIENTS] = {};

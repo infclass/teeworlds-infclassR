@@ -4970,6 +4970,7 @@ void CIcGameController::OnIcCharacterDeath(CIcCharacter *pVictim, DeathContext *
 	dbg_msg("server", "OnCharacterDeath: victim=%d damage_type=%s killer=%d assistant=%d", pVictim->GetCid(), pDamageTypeStr, Killer, Assistant);
 
 	RewardTheKillers(pVictim, *pContext);
+	m_Bots.OnDeath(pVictim->GetCid(), DamageType, Killer);
 
 	int Weapon = DamageTypeToWeapon(DamageType);
 	static const icArray<EDamageType, 4> BadReasonsToDie = {
