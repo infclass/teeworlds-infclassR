@@ -25,9 +25,10 @@ void CBotManager::React(int ClientId, const char *const *ppLines, int NumLines, 
 {
 	SBot &Bot = m_aBots[ClientId];
 	GameServer()->SendEmoticon(ClientId, Emoticon);
-	if(Server()->Tick() < Bot.m_NextChat)
+	const int Now = Server()->Tick();
+	if(Now < Bot.m_NextChat || m_NextChatSlot > Now + Server()->TickSpeed() * 3)
 		return;
-	Bot.m_NextChat = Server()->Tick() + Server()->TickSpeed() * 10;
+	Bot.m_NextChat = Now + Server()->TickSpeed() * 30;
 
 	// put the name wherever the line has a %s
 	char aBuf[128] = "";
@@ -44,7 +45,7 @@ void CBotManager::React(int ClientId, const char *const *ppLines, int NumLines, 
 			str_append(aBuf, aChar, sizeof(aBuf));
 		}
 	}
-	GameServer()->SendChat(ClientId, CGameContext::CHAT_ALL, aBuf);
+	QueueChat(ClientId, aBuf, maximum(random_int(Server()->TickSpeed(), Server()->TickSpeed() * 2), m_NextChatSlot - Now));
 }
 
 void CBotManager::OnDeath(int Victim, EDamageType DamageType, int Killer)

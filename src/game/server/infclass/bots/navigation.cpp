@@ -138,6 +138,8 @@ void CBotManager::FindPath(vec2 From, vec2 To, std::vector<int> &Path) const
 			const int Next = ny * Width + nx;
 			if(!m_vTrail.empty() && m_vTrail[Next])
 				Price *= 0.6f; // players go this way
+			if(!m_vStuckUntil.empty() && Server()->Tick() < m_vStuckUntil[Next])
+				Price += 12.0f;
 			Relax(Next, vCost[Index] + Price);
 		}
 	}
@@ -227,6 +229,44 @@ int CBotManager::LedgeSide(vec2 Pos, vec2 Waypoint) const
 }
 
 // a hookable spot above that brings the bot closer to the waypoint
+// the next steps of this path get expensive for a while
+void CBotManager::MarkStuck(vec2 Pos, const std::vector<int> &Path)
+{
+	CCollision *pCollision = GameServer()->Collision();
+	const int Width = pCollision->GetWidth();
+	const int Size = Width * pCollision->GetHeight();
+	if((int)m_vStuckUntil.size() != Size)
+		m_vStuckUntil.assign(Size, 0);
+
+	int Closest = 0;
+	for(int i = 1; i < (int)Path.size(); i++)
+	{
+		if(distance(Pos, vec2(Path[i] % Width, Path[i] / Width) * 32.0f) < distance(Pos, vec2(Path[Closest] % Width, Path[Closest] / Width) * 32.0f))
+			Closest = i;
+	}
+	for(int i = Closest + 1; i < minimum(Closest + 6, (int)Path.size()); i++)
+		m_vStuckUntil[Path[i]] = Server()->Tick() + Server()->TickSpeed() * 25;
+}
+
+// something to grab up ahead, to pull along the way
+bool CBotManager::FindSwingPoint(vec2 Pos, int Direction, vec2 *pAnchor) const
+{
+	CCollision *pCollision = GameServer()->Collision();
+	for(int Degrees = 25; Degrees <= 55; Degrees += 10)
+	{
+		const float Angle = Degrees * pi / 180.0f;
+		const vec2 End = Pos + vec2(Direction * std::cos(Angle), -std::sin(Angle)) * 370.0f;
+		vec2 Hit;
+		if(pCollision->IntersectLine(Pos, End, &Hit) && distance(Pos, Hit) > 140 &&
+			pCollision->GetPhysicsTile(round_to_int(Hit.x), round_to_int(Hit.y)) != EZonePhysics::NoHook)
+		{
+			*pAnchor = Hit;
+			return true;
+		}
+	}
+	return false;
+}
+
 bool CBotManager::FindHookPoint(vec2 Pos, vec2 Waypoint, vec2 *pAnchor) const
 {
 	CCollision *pCollision = GameServer()->Collision();

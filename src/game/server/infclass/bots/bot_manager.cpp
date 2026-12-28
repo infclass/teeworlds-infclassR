@@ -53,6 +53,7 @@ void CBotManager::Tick()
 	UpdateCombo();
 	UpdateReactions();
 	UpdateTeaching();
+	SendQueuedChat();
 
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
@@ -86,6 +87,8 @@ void CBotManager::OnRoundStart()
 	m_NextCombo = 0;
 	m_NextLaugh = 0;
 	m_NextThanks = 0;
+	m_NextChatSlot = 0;
+	m_vStuckUntil.clear();
 	std::fill_n(m_aPanicked, MAX_CLIENTS, false);
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
@@ -96,16 +99,26 @@ void CBotManager::OnRoundStart()
 
 void CBotManager::OnRoundEnd()
 {
+	std::vector<int> vBots;
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
-		if(!m_aBots[i].m_Active)
-			continue;
+		if(m_aBots[i].m_Active)
+			vBots.push_back(i);
+	}
 
-		m_aBots[i].m_NextChat = 0;
-		if(m_aBots[i].m_Mood == EMood::Rage)
-			SAY(i, s_apNotGg, 0.5f);
+	// only a few say anything, one after another
+	m_vChat.clear();
+	int Delay = Server()->TickSpeed() / 2;
+	for(int Left = random_int(1, 3); Left > 0 && !vBots.empty(); Left--)
+	{
+		const int Pick = random_int(0, (int)vBots.size() - 1);
+		const int ClientId = vBots[Pick];
+		vBots.erase(vBots.begin() + Pick);
+		Delay += random_int(Server()->TickSpeed() / 2, Server()->TickSpeed() * 3 / 2);
+		if(m_aBots[ClientId].m_Mood == EMood::Rage)
+			QueueChat(ClientId, s_apNotGg[random_int(0, (int)std::size(s_apNotGg) - 1)], Delay);
 		else
-			SAY(i, s_apGg, 0.5f);
+			QueueChat(ClientId, s_apGg[random_int(0, (int)std::size(s_apGg) - 1)], Delay);
 	}
 }
 
@@ -189,14 +202,49 @@ void CBotManager::NewIdentity(int ClientId)
 	Server()->ExpireServerInfo();
 }
 
-void CBotManager::Say(int ClientId, const char *const *ppLines, int NumLines, float Chance)
+void CBotManager::Say(int ClientId, const char *const *ppLines, int NumLines, float Chance, bool Important)
 {
 	SBot &Bot = m_aBots[ClientId];
-	if(Server()->Tick() < Bot.m_NextChat || Rand() > Chance)
-		return;
+	const int Now = Server()->Tick();
+	const int TickSpeed = Server()->TickSpeed();
+	if(!Important)
+	{
+		// nobody comments on everything, and not while others are talking
+		if(Now < Bot.m_NextChat || m_NextChatSlot > Now + TickSpeed * 3 || Rand() > Chance * 0.5f)
+			return;
+	}
 
-	Bot.m_NextChat = Server()->Tick() + Server()->TickSpeed() * 15;
-	GameServer()->SendChat(ClientId, CGameContext::CHAT_ALL, ppLines[random_int(0, NumLines - 1)]);
+	Bot.m_NextChat = Now + TickSpeed * 45;
+	const char *pText = ppLines[random_int(0, NumLines - 1)];
+	// time to type it
+	const int Typing = Important ? TickSpeed / 2 : TickSpeed + str_length(pText) * TickSpeed / 12 + random_int(0, TickSpeed);
+	const int Send = Important ? Now + Typing : maximum(Now + Typing, m_NextChatSlot);
+	QueueChat(ClientId, pText, Send - Now);
+}
+
+void CBotManager::QueueChat(int ClientId, const char *pText, int Delay)
+{
+	SChatLine Line;
+	Line.m_ClientId = ClientId;
+	Line.m_Tick = Server()->Tick() + Delay;
+	str_copy(Line.m_aText, pText);
+	m_vChat.push_back(Line);
+	m_NextChatSlot = maximum(m_NextChatSlot, Line.m_Tick + Server()->TickSpeed() * random_int(5, 10));
+}
+
+void CBotManager::SendQueuedChat()
+{
+	for(size_t i = 0; i < m_vChat.size();)
+	{
+		if(Server()->Tick() < m_vChat[i].m_Tick)
+		{
+			i++;
+			continue;
+		}
+		if(m_aBots[m_vChat[i].m_ClientId].m_Active)
+			GameServer()->SendChat(m_vChat[i].m_ClientId, CGameContext::CHAT_ALL, m_vChat[i].m_aText);
+		m_vChat.erase(m_vChat.begin() + i);
+	}
 }
 
 void CBotManager::SetMood(int ClientId, EMood Mood, float Seconds)
@@ -450,6 +498,23 @@ bool CBotManager::Navigate(SBot &Bot, CIcCharacter *pCharacter, vec2 Goal, bool 
 	const bool Rage = Bot.m_Mood == EMood::Rage;
 	const bool Focused = Bot.m_Mood == EMood::Focused;
 
+	// seconds of trying and still in the same spot: that way doesn't work, take another
+	if(Direct || Now > Bot.m_LastNavigate + TickSpeed / 2 || distance(Pos, Bot.m_ProgressPos) > 72 || Bot.m_Route)
+	{
+		Bot.m_ProgressPos = Pos;
+		Bot.m_ProgressPosTick = Now;
+	}
+	else if(Now > Bot.m_ProgressPosTick + TickSpeed * 3 && distance(Pos, Goal) > 150 && !pCharacter->IsFrozen() && !pCharacter->PositionIsLocked())
+	{
+		MarkStuck(Pos, Bot.m_Path);
+		Bot.m_ProgressPosTick = Now;
+		Bot.m_NextPlan = 0;
+		Bot.m_HookUntil = Now;
+		Bot.m_SideStep = Rand() < 0.5f ? -1 : 1;
+		Bot.m_SideStepUntil = Now + TickSpeed / 2; // step back and look again
+	}
+	Bot.m_LastNavigate = Now;
+
 	if(Now >= Bot.m_NextPlan)
 	{
 		FindPath(Pos, Goal, Bot.m_Path);
@@ -506,6 +571,14 @@ bool CBotManager::Navigate(SBot &Bot, CIcCharacter *pCharacter, vec2 Goal, bool 
 		Bot.m_HookUntil = minimum(Bot.m_HookUntil, Now);
 	else if(Input.m_Hook && ToWaypoint.y < -40 && pCharacter->Velocity().y < -2 && Now == Bot.m_HookUntil - 1)
 		Bot.m_HookUntil += TickSpeed / 5; // still being pulled up, keep holding
+	// long flat run: hook ahead to fly along, the way players do
+	if(!Direct && Bot.m_Skill > 0.45f && Now >= Bot.m_NextSwing && Now > Bot.m_HookUntil && !Input.m_Hook &&
+		absolute(ToWaypoint.x) > 200 && absolute(ToWaypoint.y) < 70 && absolute(pCharacter->Velocity().x) > 4 && ToWaypoint.x * pCharacter->Velocity().x > 0)
+	{
+		if(FindSwingPoint(Pos, ToWaypoint.x > 0 ? 1 : -1, &Bot.m_Anchor))
+			Bot.m_HookUntil = Now + (int)(TickSpeed * 0.35f);
+		Bot.m_NextSwing = Now + TickSpeed / 2 + (int)((1.0f - Bot.m_Skill) * TickSpeed * 2);
+	}
 	Input.m_Hook = Now < Bot.m_HookUntil;
 
 	Input.m_Direction = ToWaypoint.x > 8 ? 1 : ToWaypoint.x < -8 ? -1 : 0;

@@ -130,7 +130,7 @@ void CBotManager::AskPlayerForRide(int Boomer)
 	m_LaunchTick = 0;
 	m_OnHeadTick = 0;
 	m_aBots[Best].m_NextChat = 0; // the question has to be heard
-	SAY(Best, s_apAsk, 1.0f);
+	TELL(Best, s_apAsk);
 	GameServer()->SendEmoticon(Best, EMOTICON_QUESTION);
 }
 
@@ -172,10 +172,10 @@ void CBotManager::AnswerLaunchRequests()
 		m_aBots[Best].m_NextChat = 0; // the player is waiting for an answer
 		if(m_aBots[Best].m_Mood == EMood::Rage && random_float() < 0.5f)
 		{
-			SAY(Best, s_apNoRide, 1.0f);
+			TELL(Best, s_apNoRide);
 			continue;
 		}
-		SAY(Best, s_apComing, 1.0f);
+		TELL(Best, s_apComing);
 		GameServer()->SendEmoticon(Best, EMOTICON_HEARTS);
 		m_Boomer = Best;
 		m_Jumper = i;
@@ -238,7 +238,7 @@ void CBotManager::UpdateCombo()
 			m_Agreed = true;
 			m_ComboStart = Now;
 			m_aBots[m_Jumper].m_NextChat = 0;
-			SAY(m_Jumper, s_apReady, 1.0f);
+			TELL(m_Jumper, s_apReady);
 			GameServer()->SendEmoticon(m_Jumper, EMOTICON_HEARTS);
 		}
 		return;

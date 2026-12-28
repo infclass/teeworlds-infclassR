@@ -10,6 +10,8 @@
 #include <vector>
 
 #define SAY(Cid, Lines, Chance) Say(Cid, Lines, (int)std::size(Lines), Chance)
+// for messages a player has to read to play along
+#define TELL(Cid, Lines) Say(Cid, Lines, (int)std::size(Lines), 1.0f, true)
 
 class CIcGameController;
 class CIcPlayer;
@@ -111,6 +113,10 @@ private:
 		int m_ComboTick; // start of a two-step ability
 		vec2 m_LastPos;
 		int m_StuckTicks;
+		vec2 m_ProgressPos; // to notice running into the same place for seconds
+		int m_ProgressPosTick;
+		int m_LastNavigate;
+		int m_NextSwing;
 		vec2 m_AimError;
 		CNetObj_PlayerInput m_Input;
 
@@ -170,7 +176,9 @@ private:
 	static void Idle(SBot &Bot);
 	bool Navigate(SBot &Bot, CIcCharacter *pCharacter, vec2 Goal, bool Direct);
 	void SetMood(int ClientId, EMood Mood, float Seconds);
-	void Say(int ClientId, const char *const *ppLines, int NumLines, float Chance);
+	void Say(int ClientId, const char *const *ppLines, int NumLines, float Chance, bool Important = false);
+	void QueueChat(int ClientId, const char *pText, int Delay);
+	void SendQueuedChat();
 	CIcCharacter *FindClosest(int ClientId, vec2 From, bool Infected, bool RealOnly) const;
 
 	// learning from the players (teach.cpp)
@@ -254,6 +262,8 @@ private:
 	void FindPath(vec2 From, vec2 To, std::vector<int> &Path) const;
 	vec2 NextWaypoint(const std::vector<int> &Path, vec2 Pos, vec2 Target) const;
 	int LedgeSide(vec2 Pos, vec2 Waypoint) const;
+	void MarkStuck(vec2 Pos, const std::vector<int> &Path);
+	bool FindSwingPoint(vec2 Pos, int Direction, vec2 *pAnchor) const;
 	bool FindHookPoint(vec2 Pos, vec2 Waypoint, vec2 *pAnchor) const;
 
 	CIcGameController *m_pController;
@@ -279,6 +289,17 @@ private:
 	int m_NextThanks = 0; // one "thx" now and then is enough
 	int m_aLastArmor[MAX_CLIENTS] = {}; // to notice being healed
 	bool m_aPanicked[MAX_CLIENTS] = {};
+	// chat goes out one message at a time, like people typing
+	struct SChatLine
+	{
+		int m_ClientId;
+		int m_Tick;
+		char m_aText[128];
+	};
+	std::vector<SChatLine> m_vChat;
+	int m_NextChatSlot = 0;
+
+	std::vector<int> m_vStuckUntil; // tiles where bots got stuck lately
 	int m_ThinkBudget = 0; // moves the planner may still try in this tick
 	mutable std::vector<signed char> m_vClimb; // per tile cache of CanClimbTo, -1 is unknown
 	SBot m_aBots[MAX_CLIENTS] = {};
