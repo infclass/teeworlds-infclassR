@@ -127,6 +127,11 @@ private:
 	void Say(int ClientId, const char *const *ppLines, int NumLines, float Chance);
 	CIcCharacter *FindClosest(int ClientId, vec2 From, bool Infected, bool RealOnly) const;
 
+	// zombies working in pairs (combo.cpp)
+	void UpdateCombo();
+	bool PlayCombo(int ClientId, CIcCharacter *pCharacter);
+	void EndCombo(float Pause);
+
 	// human classes (humans.cpp)
 	void ChooseClass(CIcPlayer *pPlayer);
 	bool HumanGoal(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pZombie, vec2 *pGoal);
@@ -181,6 +186,13 @@ private:
 	int m_CampTick = 0; // when it was chosen
 	int m_RetreatTick = 0;
 	int m_NumHumans = 0;
+	// a boomer launching another zombie up to the humans
+	int m_Boomer = -1;
+	int m_Jumper = -1;
+	int m_ComboStart = 0;
+	int m_LaunchTick = 0; // 0: not exploded yet
+	int m_NextCombo = 0;
+	int m_OnHeadTick = 0; // the last time the jumper was in place
 	int m_ThinkBudget = 0; // moves the planner may still try in this tick
 	mutable std::vector<signed char> m_vClimb; // per tile cache of CanClimbTo, -1 is unknown
 	SBot m_aBots[MAX_CLIENTS] = {};

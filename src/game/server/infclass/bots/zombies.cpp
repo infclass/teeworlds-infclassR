@@ -84,6 +84,12 @@ void CBotManager::PlayZombie(int ClientId, CIcCharacter *pCharacter)
 		return;
 	}
 
+	if(PlayCombo(ClientId, pCharacter))
+	{
+		Bot.m_ProgressTick = Now;
+		return;
+	}
+
 	const bool Rage = Bot.m_Mood == EMood::Rage;
 	const vec2 Delta = pTarget->GetPos() - Pos;
 	const float Distance = length(Delta);

@@ -49,6 +49,7 @@ void CBotManager::Tick()
 	UpdateBotCount();
 	if(Server()->Tick() % Server()->TickSpeed() == 0)
 		UpdateTeam();
+	UpdateCombo();
 
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
@@ -78,6 +79,8 @@ void CBotManager::OnRoundStart()
 	m_vClimb.clear(); // the map may have changed
 	m_vGoodMoves.clear();
 	m_HasCamp = false;
+	m_Boomer = m_Jumper = -1;
+	m_NextCombo = 0;
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
 		if(m_aBots[i].m_Active)
