@@ -385,6 +385,8 @@ void CBotManager::Humanize(SBot &Bot)
 	bool Important = Fire || Bot.m_Input.m_Hook || Bot.m_Climbing;
 	if(Bot.m_PendingPress)
 	{
+		if(Fire) // still wanted: follow the target
+			Bot.m_PendingAngle = Target;
 		Target = Bot.m_PendingAngle;
 		Output.m_WantedWeapon = Bot.m_PendingWeapon;
 		Important = true;

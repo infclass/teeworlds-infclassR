@@ -463,9 +463,10 @@ bool CBotManager::UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacte
 	case EPlayerClass::Ninja:
 		if(!Ready || Distance > 500)
 			return false;
-		if(Distance < 250)
+		if(Distance < 300)
 		{
-			if(Do(WEAPON_HAMMER, ToZombie, 1.0f)) // katana dash
+			// katana dash, at where the zombie is going to be
+			if(Do(WEAPON_HAMMER, ToZombie + pZombie->Velocity() * 4.0f, 0.7f))
 				SAY(ClientId, s_apNinja, 0.15f);
 			return true;
 		}
@@ -557,6 +558,13 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 		CIcCharacter *pFriend = FindClosest(ClientId, Pos, false, true);
 		Roam(ClientId, pCharacter, pFriend);
 		Hooking = Bot.m_Input.m_Hook;
+	}
+
+	// a katana dash only goes on while the katana stays in hand
+	if(Ninja && pCharacter->m_DartLifeSpan > 0)
+	{
+		Input.m_WantedWeapon = WEAPON_HAMMER + 1;
+		return;
 	}
 
 	if(Bot.m_Climbing)
