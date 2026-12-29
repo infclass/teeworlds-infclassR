@@ -426,7 +426,7 @@ void CBotManager::Humanize(SBot &Bot)
 	// hooks of a tried move are aimed in advance, the rest has to wait for the hand
 	if(!Bot.m_Climbing)
 	{
-		if(Fire && !Bot.m_PendingPress && absolute(std::remainder(Target - Bot.m_AimAngle, 2 * pi)) > 0.3f)
+		if(Fire && !Bot.m_PendingPress && absolute(std::remainder(Target - Bot.m_AimAngle, 2 * pi)) > 0.15f)
 		{
 			Bot.m_PendingPress = Now;
 			Bot.m_PendingAngle = Target;
@@ -444,7 +444,7 @@ void CBotManager::Humanize(SBot &Bot)
 		Target = Bot.m_PendingAngle;
 		Output.m_WantedWeapon = Bot.m_PendingWeapon;
 		Important = true;
-		Fire = absolute(std::remainder(Target - Bot.m_AimAngle, 2 * pi)) < 0.3f || Now > Bot.m_PendingPress + Server()->TickSpeed() / 2;
+		Fire = absolute(std::remainder(Target - Bot.m_AimAngle, 2 * pi)) < 0.15f || Now > Bot.m_PendingPress + Server()->TickSpeed() / 2;
 		if(Fire)
 			Bot.m_PendingPress = 0;
 	}
@@ -461,9 +461,9 @@ void CBotManager::Humanize(SBot &Bot)
 	// fast in the middle of the turn, slow at its end
 	float Ease = 0.22f;
 	if(Important) // a quick, but still continuous, flick
-		MaxStep *= 2, Ease = 0.4f;
+		MaxStep *= 1.5f, Ease = 0.35f;
 	const bool Press = Fire || (Output.m_Hook && !Bot.m_Sent.m_Hook);
-	if(Press && absolute(Diff) <= 0.35f) // the last bit, so the shot goes where it was meant to
+	if(Press && absolute(Diff) <= (Bot.m_Climbing ? 0.35f : 0.15f)) // the last bit, so the shot goes where it was meant to
 		Bot.m_AimAngle = Target;
 	else if(absolute(Diff) > 0.04f)
 		Bot.m_AimAngle = std::remainder(Bot.m_AimAngle + std::clamp(Diff * Ease, -MaxStep, MaxStep), 2 * pi);

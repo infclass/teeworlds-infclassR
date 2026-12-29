@@ -182,7 +182,7 @@ void CBotManager::Roam(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pFr
 	{
 		// whoever has built a wall stays behind it
 		vec2 Center = m_HasCamp ? m_Camp : pFriend ? pFriend->GetPos() : Pos;
-		float Range = 240;
+		float Range = 300;
 		CGameWorld *pWorld = pCharacter->GameWorld();
 		if(CEngineerWall *pWall = FindOwn<CEngineerWall>(pWorld, ClientId))
 		{
@@ -204,6 +204,15 @@ void CBotManager::Roam(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pFr
 				continue;
 			Spot = Ground - vec2(0, 18);
 			if(distance(Spot, Pos) < 90 || !IsFree((int)(Spot.x / 32), (int)(Spot.y / 32)))
+				continue;
+			// not on top of each other: one boomer would take the whole team
+			bool Crowded = false;
+			for(int i = 0; i < MAX_CLIENTS && !Crowded; i++)
+			{
+				const CIcCharacter *pOther = i != ClientId ? m_pController->GetCharacter(i) : nullptr;
+				Crowded = pOther && pOther->IsAlive() && !pOther->IsInfected() && distance(pOther->GetPos(), Spot) < 100;
+			}
+			if(Crowded && Try < 6)
 				continue;
 			Bot.m_Roam = Spot;
 			break;
@@ -526,11 +535,18 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	Bot.m_NoClimb = Bot.m_ComboTick || pCharacter->PositionIsLocked() || (Visible && Distance < 500);
 	// it takes a moment to notice an enemy
 	const bool Sight = Visible && Distance < 600;
-	if(!Sight)
-		Bot.m_SeenTick = 0;
-	else if(!Bot.m_SeenTick)
-		Bot.m_SeenTick = Now;
-	const bool Noticed = Sight && Now - Bot.m_SeenTick >= (int)(ReactionTime(Bot) * Server()->TickSpeed());
+	// somebody who ducked behind a corner for a second is not a surprise again
+	if(Sight)
+	{
+		if(!Bot.m_SeenTick || Now > Bot.m_LostTick + Server()->TickSpeed() * 2)
+			Bot.m_SeenTick = Now;
+		Bot.m_LostTick = Now;
+	}
+	// no eyes in the back of the head: what comes from the other side takes longer
+	float Reaction = ReactionTime(Bot);
+	if(Sight && std::cos(std::atan2(pZombie->GetPos().y - Pos.y, pZombie->GetPos().x - Pos.x) - Bot.m_AimAngle) < -0.3f && Distance > 120)
+		Reaction *= 1.8f;
+	const bool Noticed = Sight && Now - Bot.m_SeenTick >= (int)(Reaction * Server()->TickSpeed());
 
 	bool Hooking = false;
 	vec2 Goal;
@@ -592,11 +608,12 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	if(UseAbility(ClientId, pCharacter, Noticed ? pZombie : nullptr, pZombie))
 		return;
 
-	if(!Noticed || Distance > 500)
+	if(!Noticed || Distance > 600)
 		return;
 
 	const vec2 ToZombie = pZombie->GetPos() - Pos;
-	const float Angle = std::atan2(ToZombie.y, ToZombie.x) + Bot.m_AimError.x;
+	// a fast target is harder to hit, nobody is a machine
+	const float Angle = std::atan2(ToZombie.y, ToZombie.x) + Bot.m_AimError.x * (0.6f + minimum(length(pZombie->Velocity()) / 12.0f, 1.2f));
 	const vec2 Aim = direction(Angle) * Distance;
 	Input.m_TargetX = round_to_int(Aim.x);
 	Input.m_TargetY = round_to_int(Aim.y);
@@ -606,6 +623,6 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	Input.m_WantedWeapon = Weapon + 1;
 	// shoot only once the hand got there; a sniper takes a bit longer
 	const int Pause = pCharacter->GetPlayerClass() == EPlayerClass::Sniper && Weapon == WEAPON_LASER ? 30 + (int)((1.0f - Bot.m_Skill) * 30) : 5 + (int)((1.0f - Bot.m_Skill) * 5);
-	if(pCharacter->GetActiveWeapon() == Weapon && absolute(std::remainder(Angle - Bot.m_AimAngle, 2 * pi)) < 0.15f && Now % Pause == 0)
+	if(pCharacter->GetActiveWeapon() == Weapon && absolute(std::remainder(Angle - Bot.m_AimAngle, 2 * pi)) < 0.05f + std::atan(24.0f / maximum(Distance, 1.0f)) && Now % Pause == 0)
 		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 }

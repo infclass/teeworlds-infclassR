@@ -133,6 +133,7 @@ private:
 		float m_PendingAngle;
 		int m_PendingWeapon;
 		int m_BigTurnTick;
+		int m_LostTick; // when the last enemy got out of sight
 		int m_SeenTick; // since when an enemy is in sight
 		int m_ReachTick; // since when a victim is in hammer reach
 		int m_TurnTick;
