@@ -61,7 +61,7 @@ CIcCharacter *CBotManager::FindPatient(int ClientId, vec2 From) const
 }
 
 // whom to shoot: somebody in sight, the most dangerous first
-CIcCharacter *CBotManager::PickTarget(vec2 From) const
+CIcCharacter *CBotManager::PickTarget(int ClientId, vec2 From) const
 {
 	CIcCharacter *pBest = nullptr;
 	float BestScore = 0;
@@ -78,6 +78,9 @@ CIcCharacter *CBotManager::PickTarget(vec2 From) const
 			Score *= 0.6f;
 		if(pZombie->IsFrozen())
 			Score += 300;
+		// the one dragging us to him
+		if(pZombie->GetHookedPlayer() == ClientId)
+			Score *= 0.2f;
 		if(!pBest || Score < BestScore)
 		{
 			pBest = pZombie;
@@ -627,10 +630,13 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	// where to go: away from a close zombie, to the class goal, or to the real players
 	Bot.m_NoClimb = Bot.m_ComboTick || pCharacter->PositionIsLocked() || (Visible && Distance < 500);
 	// the closest one may be behind a wall while another one is in plain sight
-	CIcCharacter *pTarget = PickTarget(Pos);
+	CIcCharacter *pTarget = PickTarget(ClientId, Pos);
 	CIcCharacter *pAim = pTarget ? pTarget : pZombie;
 	const bool InSight = pTarget != nullptr;
 	const float AimDistance = pAim ? distance(Pos, pAim->GetPos()) : 0;
+	// a boomer has to be left behind long before he is in reach
+	const bool Boomer = InSight && pAim->GetPlayerClass() == EPlayerClass::Boomer && !pAim->IsFrozen();
+	const bool Close = (Visible && Distance < 260) || (Boomer && AimDistance < 420);
 	// it takes a moment to notice an enemy
 	const bool Sight = InSight && AimDistance < 700;
 	// somebody who ducked behind a corner for a second is not a surprise again
@@ -652,7 +658,7 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	{
 		Hooking = Navigate(Bot, pCharacter, Goal, true);
 	}
-	else if(!Ninja && !pCharacter->PositionIsLocked() && ((Noticed && Visible && Distance < 260) || Now < Bot.m_EscapeUntil))
+	else if(!Ninja && !pCharacter->PositionIsLocked() && ((Noticed && Close) || Now < Bot.m_EscapeUntil))
 	{
 		// pick the way out once and stick to it for a moment, no dithering
 		if(Now >= Bot.m_EscapeUntil)
@@ -661,7 +667,8 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 				Bot.m_Escape = Pos + vec2(pZombie->GetPos().x > Pos.x ? -250.0f : 250.0f, -100);
 			Bot.m_EscapeUntil = Now + Server()->TickSpeed() * 3 / 2;
 		}
-		Bot.m_NoClimb = Bot.m_NoClimb && Distance < 250;
+		// planning a climb takes the hands off the gun, only do it with some room
+		Bot.m_NoClimb = Bot.m_NoClimb && Distance < 350;
 		Hooking = Navigate(Bot, pCharacter, Bot.m_Escape, false);
 		if(distance(Pos, Bot.m_Escape) < 50)
 			Bot.m_EscapeUntil = 0;
@@ -696,8 +703,8 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	if(Bot.m_Climbing)
 		return;
 
-	// the hook needs the aim, unless a two-step ability is in progress
-	if(Hooking && !Bot.m_ComboTick && !pCharacter->PositionIsLocked())
+	// the hook needs the aim only to be thrown; once it is out, the hands are free to shoot
+	if(Hooking && !Bot.m_ComboTick && !pCharacter->PositionIsLocked() && (!Noticed || !Bot.m_Sent.m_Hook || pCharacter->GetHookedPlayer() >= 0))
 	{
 		Input.m_TargetX = round_to_int(Bot.m_Anchor.x - Pos.x);
 		Input.m_TargetY = round_to_int(Bot.m_Anchor.y - Pos.y);
@@ -725,12 +732,16 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	const vec2 Aim = direction(Angle) * AimDistance;
 	Input.m_TargetX = round_to_int(Aim.x);
 	Input.m_TargetY = round_to_int(Aim.y);
+	Bot.m_Tracking = true;
 	const int Weapon = ChooseWeapon(pCharacter, AimDistance);
 	if(Weapon < 0)
 		return;
 	Input.m_WantedWeapon = Weapon + 1;
 	// shoot only once the hand got there; a sniper takes a bit longer
 	const int Pause = pCharacter->GetPlayerClass() == EPlayerClass::Sniper && Weapon == WEAPON_LASER ? 30 + (int)((1.0f - Bot.m_Skill) * 30) : 5 + (int)((1.0f - Bot.m_Skill) * 5);
-	if(pCharacter->GetActiveWeapon() == Weapon && absolute(std::remainder(Angle - Bot.m_AimAngle, 2 * pi)) < 0.05f + std::atan(24.0f / maximum(AimDistance, 1.0f)) && Now % Pause == 0)
+	if(pCharacter->GetActiveWeapon() == Weapon && Now >= Bot.m_NextShot && absolute(std::remainder(Angle - Bot.m_AimAngle, 2 * pi)) < 0.07f + std::atan(28.0f / maximum(AimDistance, 1.0f)))
+	{
 		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+		Bot.m_NextShot = Now + Pause;
+	}
 }

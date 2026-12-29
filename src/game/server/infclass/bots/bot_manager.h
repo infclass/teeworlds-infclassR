@@ -132,6 +132,8 @@ private:
 		int m_PendingPress; // a shot waiting for the hand to arrive
 		float m_PendingAngle;
 		int m_PendingWeapon;
+		bool m_Tracking; // keeping the sights on an enemy this tick
+		int m_NextShot;
 		vec2 m_Escape; // where it is running to
 		int m_EscapeUntil;
 		int m_BigTurnTick;
@@ -228,7 +230,7 @@ private:
 
 	// human classes (humans.cpp)
 	void ChooseClass(CIcPlayer *pPlayer);
-	CIcCharacter *PickTarget(vec2 From) const;
+	CIcCharacter *PickTarget(int ClientId, vec2 From) const;
 	bool EscapeSpot(vec2 From, vec2 *pSpot) const;
 	bool HumanGoal(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pZombie, vec2 *pGoal);
 	bool UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pZombie, CIcCharacter *pIncoming);

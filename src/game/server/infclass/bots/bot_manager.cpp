@@ -314,6 +314,7 @@ void CBotManager::ChooseClass(CIcPlayer *pPlayer)
 void CBotManager::Think(int ClientId, CIcPlayer *pPlayer)
 {
 	m_aBots[ClientId].m_Climbing = false;
+	m_aBots[ClientId].m_Tracking = false;
 	m_aBots[ClientId].m_Replay = false;
 	SBot &Bot = m_aBots[ClientId];
 	const int Now = Server()->Tick();
@@ -436,7 +437,7 @@ void CBotManager::Humanize(SBot &Bot)
 			Output.m_Hook = 0;
 	}
 
-	bool Important = Fire || Bot.m_Input.m_Hook || Bot.m_Climbing;
+	bool Important = Fire || Bot.m_Input.m_Hook || Bot.m_Climbing || Bot.m_Tracking;
 	if(Bot.m_PendingPress)
 	{
 		if(Fire) // still wanted: follow the target
@@ -462,6 +463,8 @@ void CBotManager::Humanize(SBot &Bot)
 	float Ease = 0.22f;
 	if(Important) // a quick, but still continuous, flick
 		MaxStep *= 1.5f, Ease = 0.35f;
+	if(Bot.m_Tracking) // eyes on a moving enemy: the hand keeps up with it
+		Ease = 0.35f + 0.15f * Bot.m_Skill;
 	const bool Press = Fire || (Output.m_Hook && !Bot.m_Sent.m_Hook);
 	if(Press && absolute(Diff) <= (Bot.m_Climbing ? 0.35f : 0.15f)) // the last bit, so the shot goes where it was meant to
 		Bot.m_AimAngle = Target;
@@ -532,7 +535,10 @@ bool CBotManager::Navigate(SBot &Bot, CIcCharacter *pCharacter, vec2 Goal, bool 
 	}
 
 	vec2 Waypoint = Direct ? Goal : NextWaypoint(Bot.m_Path, Pos, Goal);
-	if(!Direct && FollowRoute(Bot, pCharacter, &Waypoint))
+	// a recorded run takes the hands off the gun, not the time for it with a zombie close
+	if(Bot.m_NoClimb && !pCharacter->IsInfected())
+		Bot.m_Route = 0;
+	else if(!Direct && FollowRoute(Bot, pCharacter, &Waypoint))
 		return Input.m_Hook;
 	const vec2 ToWaypoint = Waypoint - Pos;
 
