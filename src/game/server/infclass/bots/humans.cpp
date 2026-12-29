@@ -14,6 +14,7 @@
 #include <game/server/infclass/ic_gamecontroller.h>
 #include <game/server/infclass/ic_player.h>
 
+#include <algorithm>
 #include <iterator>
 
 static const char *const s_apWall[] = {"wall up!", "u shall not pass", "dont touch my wall. or do"};
@@ -57,6 +58,98 @@ CIcCharacter *CBotManager::FindPatient(int ClientId, vec2 From) const
 			pBest = pCharacter;
 	}
 	return pBest;
+}
+
+// whom to shoot: somebody in sight, the most dangerous first
+CIcCharacter *CBotManager::PickTarget(vec2 From) const
+{
+	CIcCharacter *pBest = nullptr;
+	float BestScore = 0;
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		CIcCharacter *pZombie = m_pController->GetCharacter(i);
+		if(!pZombie || !pZombie->IsAlive() || !pZombie->IsInfected() || pZombie->IsInvisible())
+			continue;
+		float Score = distance(From, pZombie->GetPos());
+		if(Score > 700 || GameServer()->Collision()->IntersectLine(From, pZombie->GetPos()))
+			continue;
+		// a boomer takes the whole crowd with it, a frozen one can wait
+		if(pZombie->GetPlayerClass() == EPlayerClass::Boomer)
+			Score *= 0.6f;
+		if(pZombie->IsFrozen())
+			Score += 300;
+		if(!pBest || Score < BestScore)
+		{
+			pBest = pZombie;
+			BestScore = Score;
+		}
+	}
+	return pBest;
+}
+
+// a place nearby that is far from every zombie, so that running doesn't end in a corner
+bool CBotManager::EscapeSpot(vec2 From, vec2 *pSpot) const
+{
+	CCollision *pCollision = GameServer()->Collision();
+	const int Width = pCollision->GetWidth();
+	std::vector<vec2> vZombies;
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		const CIcCharacter *pZombie = m_pController->GetCharacter(i);
+		if(pZombie && pZombie->IsAlive() && pZombie->IsInfected() && !pZombie->IsInvisible() && distance(From, pZombie->GetPos()) < 900)
+			vZombies.push_back(pZombie->GetPos());
+	}
+
+	// guess by the distances first, the way there is only checked for the best few
+	const int Steps = 12;
+	std::vector<std::pair<float, vec2>> vSpots;
+	for(int Try = 0; Try < 120; Try++)
+	{
+		const int x = (int)(From.x / 32) + random_int(-Steps, Steps);
+		const int y = (int)(From.y / 32) + random_int(-Steps / 2, Steps / 2);
+		// somewhere to stand
+		if(!IsFree(x, y) || !IsFree(x, y - 1) || !pCollision->CheckPoint(vec2(x * 32.0f + 16, y * 32.0f + 48)))
+			continue;
+		const vec2 Spot(x * 32.0f + 16, y * 32.0f + 14);
+		float Score = 900;
+		for(const vec2 &Zombie : vZombies)
+			Score = minimum(Score, distance(Spot, Zombie));
+		if(m_HasCamp)
+			Score -= distance(Spot, m_Camp) * 0.3f;
+		vSpots.emplace_back(Score, Spot);
+	}
+	std::sort(vSpots.begin(), vSpots.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+
+	bool Found = false;
+	float BestScore = 0;
+	std::vector<int> Path;
+	for(int i = 0; i < minimum((int)vSpots.size(), 6); i++)
+	{
+		FindPath(From, vSpots[i].second, Path);
+		if(Path.empty() || (int)Path.size() > Steps * 2)
+			continue;
+		float Score = vSpots[i].first - Path.size() * 6.0f - Climbs(Path) * 40.0f;
+		// the way there must not lead past a zombie
+		for(const vec2 &Zombie : vZombies)
+		{
+			for(size_t Node = 2; Node < Path.size(); Node += 2)
+			{
+				const vec2 Point((Path[Node] % Width) * 32.0f + 16, (Path[Node] / Width) * 32.0f + 16);
+				if(distance(Point, Zombie) < 90)
+				{
+					Score -= 250;
+					break;
+				}
+			}
+		}
+		if(!Found || Score > BestScore)
+		{
+			Found = true;
+			BestScore = Score;
+			*pSpot = vSpots[i].second;
+		}
+	}
+	return Found;
 }
 
 // where this class wants to be when no zombie is breathing down its neck
@@ -528,13 +621,18 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	CNetObj_PlayerInput &Input = Bot.m_Input;
 	CIcCharacter *pZombie = FindClosest(ClientId, Pos, true, false);
 	const float Distance = pZombie ? distance(Pos, pZombie->GetPos()) : 0;
-	const bool Visible = pZombie && !GameServer()->Collision()->IntersectLine(Pos, pZombie->GetPos());
+	bool Visible = pZombie && !GameServer()->Collision()->IntersectLine(Pos, pZombie->GetPos());
 	const bool Ninja = pCharacter->GetPlayerClass() == EPlayerClass::Ninja;
 
 	// where to go: away from a close zombie, to the class goal, or to the real players
 	Bot.m_NoClimb = Bot.m_ComboTick || pCharacter->PositionIsLocked() || (Visible && Distance < 500);
+	// the closest one may be behind a wall while another one is in plain sight
+	CIcCharacter *pTarget = PickTarget(Pos);
+	CIcCharacter *pAim = pTarget ? pTarget : pZombie;
+	const bool InSight = pTarget != nullptr;
+	const float AimDistance = pAim ? distance(Pos, pAim->GetPos()) : 0;
 	// it takes a moment to notice an enemy
-	const bool Sight = Visible && Distance < 600;
+	const bool Sight = InSight && AimDistance < 700;
 	// somebody who ducked behind a corner for a second is not a surprise again
 	if(Sight)
 	{
@@ -544,7 +642,7 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	}
 	// no eyes in the back of the head: what comes from the other side takes longer
 	float Reaction = ReactionTime(Bot);
-	if(Sight && std::cos(std::atan2(pZombie->GetPos().y - Pos.y, pZombie->GetPos().x - Pos.x) - Bot.m_AimAngle) < -0.3f && Distance > 120)
+	if(Sight && std::cos(std::atan2(pAim->GetPos().y - Pos.y, pAim->GetPos().x - Pos.x) - Bot.m_AimAngle) < -0.3f && AimDistance > 120)
 		Reaction *= 1.8f;
 	const bool Noticed = Sight && Now - Bot.m_SeenTick >= (int)(Reaction * Server()->TickSpeed());
 
@@ -554,10 +652,19 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	{
 		Hooking = Navigate(Bot, pCharacter, Goal, true);
 	}
-	else if(Noticed && Distance < 220 && !Ninja)
+	else if(!Ninja && !pCharacter->PositionIsLocked() && ((Noticed && Visible && Distance < 260) || Now < Bot.m_EscapeUntil))
 	{
-		const float Side = pZombie->GetPos().x > Pos.x ? -1.0f : 1.0f;
-		Hooking = Navigate(Bot, pCharacter, Pos + vec2(Side * 250, -100), true);
+		// pick the way out once and stick to it for a moment, no dithering
+		if(Now >= Bot.m_EscapeUntil)
+		{
+			if(!EscapeSpot(Pos, &Bot.m_Escape))
+				Bot.m_Escape = Pos + vec2(pZombie->GetPos().x > Pos.x ? -250.0f : 250.0f, -100);
+			Bot.m_EscapeUntil = Now + Server()->TickSpeed() * 3 / 2;
+		}
+		Bot.m_NoClimb = Bot.m_NoClimb && Distance < 250;
+		Hooking = Navigate(Bot, pCharacter, Bot.m_Escape, false);
+		if(distance(Pos, Bot.m_Escape) < 50)
+			Bot.m_EscapeUntil = 0;
 	}
 	else if(m_HasCamp && distance(Pos, m_Camp) > 280 && !Ninja)
 	{
@@ -605,24 +712,25 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 		Bot.m_NextThink = Now + Server()->TickSpeed() * 2 / 5;
 	}
 
-	if(UseAbility(ClientId, pCharacter, Noticed ? pZombie : nullptr, pZombie))
+	// abilities are about who is coming, the gun is about who can be hit
+	if(UseAbility(ClientId, pCharacter, Noticed ? pAim : nullptr, pZombie))
 		return;
 
-	if(!Noticed || Distance > 600)
+	if(!Noticed)
 		return;
 
-	const vec2 ToZombie = pZombie->GetPos() - Pos;
+	const vec2 ToZombie = pAim->GetPos() - Pos;
 	// a fast target is harder to hit, nobody is a machine
-	const float Angle = std::atan2(ToZombie.y, ToZombie.x) + Bot.m_AimError.x * (0.6f + minimum(length(pZombie->Velocity()) / 12.0f, 1.2f));
-	const vec2 Aim = direction(Angle) * Distance;
+	const float Angle = std::atan2(ToZombie.y, ToZombie.x) + Bot.m_AimError.x * (0.6f + minimum(length(pAim->Velocity()) / 12.0f, 1.2f));
+	const vec2 Aim = direction(Angle) * AimDistance;
 	Input.m_TargetX = round_to_int(Aim.x);
 	Input.m_TargetY = round_to_int(Aim.y);
-	const int Weapon = ChooseWeapon(pCharacter, Distance);
+	const int Weapon = ChooseWeapon(pCharacter, AimDistance);
 	if(Weapon < 0)
 		return;
 	Input.m_WantedWeapon = Weapon + 1;
 	// shoot only once the hand got there; a sniper takes a bit longer
 	const int Pause = pCharacter->GetPlayerClass() == EPlayerClass::Sniper && Weapon == WEAPON_LASER ? 30 + (int)((1.0f - Bot.m_Skill) * 30) : 5 + (int)((1.0f - Bot.m_Skill) * 5);
-	if(pCharacter->GetActiveWeapon() == Weapon && absolute(std::remainder(Angle - Bot.m_AimAngle, 2 * pi)) < 0.05f + std::atan(24.0f / maximum(Distance, 1.0f)) && Now % Pause == 0)
+	if(pCharacter->GetActiveWeapon() == Weapon && absolute(std::remainder(Angle - Bot.m_AimAngle, 2 * pi)) < 0.05f + std::atan(24.0f / maximum(AimDistance, 1.0f)) && Now % Pause == 0)
 		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 }
