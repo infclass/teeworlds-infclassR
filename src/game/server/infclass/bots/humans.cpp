@@ -8,6 +8,8 @@
 #include <engine/shared/config.h>
 #include <game/server/infclass/entities/engineer-wall.h>
 #include <game/server/infclass/entities/hero-flag.h>
+#include <game/server/infclass/classes/humans/human.h>
+#include <game/server/infclass/entities/turret.h>
 #include <game/server/infclass/entities/looper-wall.h>
 #include <game/server/infclass/entities/merc-bomb.h>
 #include <game/server/infclass/entities/soldier-bomb.h>
@@ -58,6 +60,115 @@ CIcCharacter *CBotManager::FindPatient(int ClientId, vec2 From) const
 			pBest = pCharacter;
 	}
 	return pBest;
+}
+
+// a good place for a turret: near the team, behind its mines, with a view of where zombies come from
+bool CBotManager::FindTurretSpot(int ClientId, vec2 From, vec2 *pSpot) const
+{
+	CCollision *pCollision = GameServer()->Collision();
+	CGameWorld *pWorld = m_pController->GameWorld();
+	const vec2 Center = m_HasCamp ? m_Camp : From;
+	const CIcCharacter *pZombie = FindClosest(ClientId, Center, true, false);
+	if(!pZombie)
+		return false;
+	// the last stretch of the way they have to take
+	vec2 Approach = pZombie->GetPos();
+	std::vector<int> Path;
+	FindPath(Approach, Center, Path);
+	const int Width = pCollision->GetWidth();
+	if(Path.size() > 10)
+		Approach = vec2((Path[Path.size() - 10] % Width) * 32.0f + 16, (Path[Path.size() - 10] / Width) * 32.0f + 16);
+
+	// whatever the team has put in the way
+	std::vector<vec2> vDefences;
+	for(TEntityPtr<CSoldierBomb> p = pWorld->FindFirst<CSoldierBomb>(); p; ++p)
+		vDefences.push_back(p->GetPos());
+	for(TEntityPtr<CMercenaryBomb> p = pWorld->FindFirst<CMercenaryBomb>(); p; ++p)
+		vDefences.push_back(p->GetPos());
+	for(TEntityPtr<CScientistMine> p = pWorld->FindFirst<CScientistMine>(); p; ++p)
+		vDefences.push_back(p->GetPos());
+	for(TEntityPtr<CEngineerWall> p = pWorld->FindFirst<CEngineerWall>(); p; ++p)
+		vDefences.push_back(p->GetPos());
+
+	std::vector<std::pair<float, vec2>> vSpots;
+	for(int Try = 0; Try < 100; Try++)
+	{
+		const int x = (int)(Center.x / 32) + random_int(-10, 10);
+		const int y = (int)(Center.y / 32) + random_int(-6, 6);
+		if(!IsFree(x, y) || !IsFree(x, y - 1) || !pCollision->CheckPoint(vec2(x * 32.0f + 16, y * 32.0f + 48)))
+			continue;
+		const vec2 Spot(x * 32.0f + 16, y * 32.0f + 14);
+		const float Range = distance(Spot, Approach);
+		if(distance(Spot, pZombie->GetPos()) < 300)
+			continue;
+		float Score = minimum(Range, 500.0f) * 0.3f;
+		if(!pCollision->IntersectLine(Spot, Approach))
+			Score += 400;
+		int Behind = 0;
+		for(const vec2 &Defence : vDefences)
+			Behind += distance(Defence, Center) < 500 && distance(Defence, Approach) + 40 < Range;
+		Score += minimum(Behind, 3) * 80.0f;
+		// two turrets on one spot die together
+		for(TEntityPtr<CTurret> p = pWorld->FindFirst<CTurret>(); p; ++p)
+		{
+			if(distance(p->GetPos(), Spot) < 90)
+				Score -= 300;
+		}
+		vSpots.emplace_back(Score, Spot);
+	}
+	std::sort(vSpots.begin(), vSpots.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+	for(int i = 0; i < minimum((int)vSpots.size(), 5); i++)
+	{
+		FindPath(From, vSpots[i].second, Path);
+		if(!Path.empty())
+		{
+			*pSpot = vSpots[i].second;
+			return true;
+		}
+	}
+	return false;
+}
+
+// the hero's round: put down the turret, then off alone for the next flag
+bool CBotManager::HeroErrand(int ClientId, CIcCharacter *pCharacter, vec2 *pGoal, bool *pPlacing)
+{
+	SBot &Bot = m_aBots[ClientId];
+	const int Now = Server()->Tick();
+	const int TickSpeed = Server()->TickSpeed();
+	const vec2 Pos = pCharacter->GetPos();
+	const CInfClassHuman *pHero = CInfClassHuman::GetInstance(pCharacter);
+	*pPlacing = false;
+
+	if(pHero && pHero->TurretCount() > 0 && m_pController->AreTurretsEnabled())
+	{
+		if(!Bot.m_TurretSpotTick || Now > Bot.m_TurretSpotTick + TickSpeed * 15)
+		{
+			if(!FindTurretSpot(ClientId, Pos, &Bot.m_TurretSpot))
+				Bot.m_TurretSpot = Pos;
+			Bot.m_TurretSpotTick = Now;
+		}
+		// there, or it is taking too long to get there
+		const bool There = distance(Pos, Bot.m_TurretSpot) < 48 || Now > Bot.m_TurretSpotTick + TickSpeed * 10;
+		const CIcCharacter *pZombie = FindClosest(ClientId, Pos, true, false);
+		if(There && pCharacter->IsGrounded() && (!pZombie || distance(Pos, pZombie->GetPos()) > 200))
+		{
+			*pPlacing = true;
+			if(Use(Bot.m_Input, pCharacter, WEAPON_HAMMER, vec2(100, 0)))
+				Bot.m_TurretSpotTick = 0;
+		}
+		*pGoal = Bot.m_TurretSpot;
+		return true;
+	}
+
+	Bot.m_TurretSpotTick = 0;
+	CHeroFlag *pFlag = FindOwn<CHeroFlag>(pCharacter->GameWorld(), ClientId);
+	if(pFlag && pFlag->IsAvailable() && Now >= pFlag->GetSpawnTick())
+	{
+		*pGoal = pFlag->GetPos();
+		SAY(ClientId, s_apFlag, 0.002f);
+		return true;
+	}
+	return false;
 }
 
 // something solid on the far side from whoever is pulling
@@ -378,6 +489,8 @@ void CBotManager::Roam(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pFr
 // Mercenary: the gun pushes backwards, so shooting down flies up
 bool CBotManager::Fly(SBot &Bot, CIcCharacter *pCharacter, vec2 Waypoint)
 {
+	if(RocketJump(Bot, pCharacter, Waypoint))
+		return true;
 	if(pCharacter->GetPlayerClass() != EPlayerClass::Mercenary || pCharacter->GetAmmo(static_cast<EWeapon>(WEAPON_GUN)) == 0)
 		return false;
 	const vec2 ToWaypoint = Waypoint - pCharacter->GetPos();
@@ -390,6 +503,36 @@ bool CBotManager::Fly(SBot &Bot, CIcCharacter *pCharacter, vec2 Waypoint)
 	Input.m_Jump = pCharacter->IsGrounded() && !Input.m_Jump;
 	// down, and a bit away from where we go
 	Use(Input, pCharacter, WEAPON_GUN, vec2(-Input.m_Direction * 30.0f, 100));
+	return true;
+}
+
+// the hero shoots a grenade at his feet to get up
+bool CBotManager::RocketJump(SBot &Bot, CIcCharacter *pCharacter, vec2 Waypoint)
+{
+	const int Now = Server()->Tick();
+	const vec2 Pos = pCharacter->GetPos();
+	const vec2 ToWaypoint = Waypoint - Pos;
+	if(pCharacter->GetPlayerClass() != EPlayerClass::Hero || Now < Bot.m_NextRocket || !pCharacter->IsGrounded() || ToWaypoint.y > -110 ||
+		pCharacter->GetAmmo(static_cast<EWeapon>(WEAPON_GRENADE)) == 0 || GameServer()->Collision()->IntersectLine(Pos, Pos - vec2(0, 170)))
+		return false;
+
+	CNetObj_PlayerInput &Input = Bot.m_Input;
+	const int Direction = ToWaypoint.x > 16 ? 1 : ToWaypoint.x < -16 ? -1 : 0;
+	const vec2 Down(-Direction * 30.0f, 100);
+	Input.m_Hook = 0;
+	Input.m_Jump = 0;
+	Input.m_Direction = Direction;
+	// jump and shot go together, once the hand has swung down
+	const bool Aimed = pCharacter->GetActiveWeapon() == WEAPON_GRENADE && absolute(std::remainder(std::atan2(Down.y, Down.x) - Bot.m_AimAngle, 2 * pi)) < 0.25f;
+	Input.m_WantedWeapon = WEAPON_GRENADE + 1;
+	Input.m_TargetX = round_to_int(Down.x);
+	Input.m_TargetY = round_to_int(Down.y);
+	if(Aimed)
+	{
+		Input.m_Jump = 1;
+		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
+		Bot.m_NextRocket = Now + Server()->TickSpeed() * 3;
+	}
 	return true;
 }
 
@@ -625,8 +768,8 @@ bool CBotManager::UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacte
 		}
 		return false;
 	case EPlayerClass::Hero:
-		// does nothing until the flag has granted a turret
-		if(Ready && Distance < 400)
+		// with several in the pocket one can go down right where the fight is
+		if(Ready && Distance < 300 && CInfClassHuman::GetInstance(pCharacter)->TurretCount() > 1)
 		{
 			Do(WEAPON_HAMMER, ToZombie, 5.0f);
 			return true;
@@ -650,6 +793,14 @@ int CBotManager::ChooseWeapon(CIcCharacter *pCharacter, float Distance) const
 		return WEAPON_LASER;
 	if(Class == EPlayerClass::Scientist && Distance > 200 && Ready(WEAPON_LASER))
 		return WEAPON_LASER;
+	if(Class == EPlayerClass::Hero)
+	{
+		if(Distance > 450 && Ready(WEAPON_LASER))
+			return WEAPON_LASER;
+		// a few grenades are kept for rocket jumps
+		if(Distance > 180 && pCharacter->GetAmmo(static_cast<EWeapon>(WEAPON_GRENADE)) > 3)
+			return WEAPON_GRENADE;
+	}
 	if(Distance < 300 && Ready(WEAPON_SHOTGUN))
 		return WEAPON_SHOTGUN;
 	if(Ready(WEAPON_GUN))
@@ -706,6 +857,7 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	const bool Noticed = Sight && Now - Bot.m_SeenTick >= (int)(Reaction * Server()->TickSpeed());
 
 	bool Hooking = false;
+	bool Placing = false; // the hero is putting down a turret
 	vec2 Goal;
 	// nobody alone: the closest teammate is nearer than the camp
 	CIcCharacter *pBuddy = FindClosest(ClientId, Pos, false, false);
@@ -740,6 +892,11 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 		Hooking = Navigate(Bot, pCharacter, Bot.m_Escape, false);
 		if(distance(Pos, Bot.m_Escape) < 50)
 			Bot.m_EscapeUntil = 0;
+	}
+	else if(pCharacter->GetPlayerClass() == EPlayerClass::Hero && !pCharacter->PositionIsLocked() && HeroErrand(ClientId, pCharacter, &Goal, &Placing))
+	{
+		if(!Placing)
+			Hooking = Navigate(Bot, pCharacter, Goal, false);
 	}
 	else if(Alone && !Ninja && !pCharacter->PositionIsLocked() && !Bot.m_ComboTick)
 	{
@@ -796,6 +953,9 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 		Bot.m_NextThink = Now + Server()->TickSpeed() * 2 / 5;
 	}
 
+	if(Placing)
+		return;
+
 	// abilities are about who is coming, the gun is about who can be hit
 	if(UseAbility(ClientId, pCharacter, Noticed ? pAim : nullptr, pZombie))
 		return;
@@ -803,14 +963,16 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	if(!Noticed)
 		return;
 
-	const vec2 ToZombie = pAim->GetPos() - Pos;
+	vec2 ToZombie = pAim->GetPos() - Pos;
+	const int Weapon = ChooseWeapon(pCharacter, AimDistance);
+	if(Weapon == WEAPON_GRENADE)
+		ToZombie.y -= AimDistance / 8; // it falls on the way
 	// a fast target is harder to hit, nobody is a machine
 	const float Angle = std::atan2(ToZombie.y, ToZombie.x) + Bot.m_AimError.x * (0.6f + minimum(length(pAim->Velocity()) / 12.0f, 1.2f));
 	const vec2 Aim = direction(Angle) * AimDistance;
 	Input.m_TargetX = round_to_int(Aim.x);
 	Input.m_TargetY = round_to_int(Aim.y);
 	Bot.m_Tracking = true;
-	const int Weapon = ChooseWeapon(pCharacter, AimDistance);
 	if(Weapon < 0)
 		return;
 	Input.m_WantedWeapon = Weapon + 1;

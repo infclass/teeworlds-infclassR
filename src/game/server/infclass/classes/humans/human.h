@@ -21,6 +21,7 @@ class CInfClassHuman : public CIcPlayerClass
 	MACRO_ALLOC_POOL_ID()
 
 public:
+	int TurretCount() const { return m_TurretCount; }
 	explicit CInfClassHuman(CIcPlayer *pPlayer);
 
 	static CInfClassHuman *GetInstance(CIcPlayer *pPlayer);

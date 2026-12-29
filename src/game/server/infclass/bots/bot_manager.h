@@ -134,6 +134,9 @@ private:
 		int m_PendingWeapon;
 		bool m_Tracking; // keeping the sights on an enemy this tick
 		int m_NextShot;
+		vec2 m_TurretSpot; // where the hero wants the next turret
+		int m_TurretSpotTick; // 0: none chosen
+		int m_NextRocket;
 		vec2 m_Escape; // where it is running to
 		int m_EscapeUntil;
 		int m_BigTurnTick;
@@ -233,6 +236,9 @@ private:
 	CIcCharacter *PickTarget(int ClientId, vec2 From) const;
 	bool EscapeSpot(vec2 From, vec2 *pSpot) const;
 	bool FindHoldPoint(vec2 Pos, vec2 Puller, vec2 *pAnchor) const;
+	bool HeroErrand(int ClientId, CIcCharacter *pCharacter, vec2 *pGoal, bool *pPlacing);
+	bool FindTurretSpot(int ClientId, vec2 From, vec2 *pSpot) const;
+	bool RocketJump(SBot &Bot, CIcCharacter *pCharacter, vec2 Waypoint);
 	bool HumanGoal(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pZombie, vec2 *pGoal);
 	bool UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pZombie, CIcCharacter *pIncoming);
 	bool PlaceTrap(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pIncoming);
