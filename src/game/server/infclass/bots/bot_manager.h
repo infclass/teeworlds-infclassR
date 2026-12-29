@@ -232,6 +232,7 @@ private:
 	void ChooseClass(CIcPlayer *pPlayer);
 	CIcCharacter *PickTarget(int ClientId, vec2 From) const;
 	bool EscapeSpot(vec2 From, vec2 *pSpot) const;
+	bool FindHoldPoint(vec2 Pos, vec2 Puller, vec2 *pAnchor) const;
 	bool HumanGoal(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pZombie, vec2 *pGoal);
 	bool UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pZombie, CIcCharacter *pIncoming);
 	bool PlaceTrap(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pIncoming);

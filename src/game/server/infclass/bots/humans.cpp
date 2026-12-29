@@ -60,6 +60,25 @@ CIcCharacter *CBotManager::FindPatient(int ClientId, vec2 From) const
 	return pBest;
 }
 
+// something solid on the far side from whoever is pulling
+bool CBotManager::FindHoldPoint(vec2 Pos, vec2 Puller, vec2 *pAnchor) const
+{
+	CCollision *pCollision = GameServer()->Collision();
+	const vec2 Away = normalize(Pos - Puller);
+	const float Base = std::atan2(Away.y, Away.x);
+	for(float Turn : {0.0f, -0.35f, 0.35f, -0.7f, 0.7f, -1.1f, 1.1f})
+	{
+		vec2 Hit;
+		if(pCollision->IntersectLine(Pos, Pos + direction(Base + Turn) * 370.0f, &Hit) && distance(Pos, Hit) > 50 &&
+			pCollision->GetPhysicsTile(round_to_int(Hit.x), round_to_int(Hit.y)) != EZonePhysics::NoHook)
+		{
+			*pAnchor = Hit;
+			return true;
+		}
+	}
+	return false;
+}
+
 // whom to shoot: somebody in sight, the most dangerous first
 CIcCharacter *CBotManager::PickTarget(int ClientId, vec2 From) const
 {
@@ -81,6 +100,8 @@ CIcCharacter *CBotManager::PickTarget(int ClientId, vec2 From) const
 		// the one dragging us to him
 		if(pZombie->GetHookedPlayer() == ClientId)
 			Score *= 0.2f;
+		else if(pZombie->GetHookedPlayer() >= 0)
+			Score *= 0.5f; // or a teammate
 		if(!pBest || Score < BestScore)
 		{
 			pBest = pZombie;
@@ -96,11 +117,24 @@ bool CBotManager::EscapeSpot(vec2 From, vec2 *pSpot) const
 	CCollision *pCollision = GameServer()->Collision();
 	const int Width = pCollision->GetWidth();
 	std::vector<vec2> vZombies;
+	std::vector<vec2> vFriends;
+	bool Boomer = false;
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
-		const CIcCharacter *pZombie = m_pController->GetCharacter(i);
-		if(pZombie && pZombie->IsAlive() && pZombie->IsInfected() && !pZombie->IsInvisible() && distance(From, pZombie->GetPos()) < 900)
-			vZombies.push_back(pZombie->GetPos());
+		const CIcCharacter *pOther = m_pController->GetCharacter(i);
+		if(!pOther || !pOther->IsAlive() || pOther->IsInvisible())
+			continue;
+		const float Away = distance(From, pOther->GetPos());
+		if(!pOther->IsInfected())
+		{
+			if(Away > 40) // not ourselves
+				vFriends.push_back(pOther->GetPos());
+		}
+		else if(Away < 900)
+		{
+			vZombies.push_back(pOther->GetPos());
+			Boomer = Boomer || (pOther->GetPlayerClass() == EPlayerClass::Boomer && Away < 600);
+		}
 	}
 
 	// guess by the distances first, the way there is only checked for the best few
@@ -119,6 +153,15 @@ bool CBotManager::EscapeSpot(vec2 From, vec2 *pSpot) const
 			Score = minimum(Score, distance(Spot, Zombie));
 		if(m_HasCamp)
 			Score -= distance(Spot, m_Camp) * 0.3f;
+		// safety in numbers, but a boomer takes everybody who stands in a heap
+		int Friends = 0;
+		bool Heap = false;
+		for(const vec2 &Friend : vFriends)
+		{
+			Friends += distance(Spot, Friend) < 300;
+			Heap = Heap || distance(Spot, Friend) < 100;
+		}
+		Score += minimum(Friends, 3) * 90.0f - (Boomer && Heap ? 200.0f : 0.0f);
 		vSpots.emplace_back(Score, Spot);
 	}
 	std::sort(vSpots.begin(), vSpots.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
@@ -631,8 +674,16 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	Bot.m_NoClimb = Bot.m_ComboTick || pCharacter->PositionIsLocked() || (Visible && Distance < 500);
 	// the closest one may be behind a wall while another one is in plain sight
 	CIcCharacter *pTarget = PickTarget(ClientId, Pos);
-	CIcCharacter *pAim = pTarget ? pTarget : pZombie;
-	const bool InSight = pTarget != nullptr;
+	// a zombie has hooked us: that is felt, not seen
+	CIcCharacter *pHooker = nullptr;
+	for(int i = 0; i < MAX_CLIENTS && !pHooker; i++)
+	{
+		CIcCharacter *pOther = m_pController->GetCharacter(i);
+		if(pOther && pOther->IsAlive() && pOther->IsInfected() && pOther->GetHookedPlayer() == ClientId)
+			pHooker = pOther;
+	}
+	CIcCharacter *pAim = pHooker ? pHooker : pTarget ? pTarget : pZombie;
+	const bool InSight = pHooker || pTarget;
 	const float AimDistance = pAim ? distance(Pos, pAim->GetPos()) : 0;
 	// a boomer has to be left behind long before he is in reach
 	const bool Boomer = InSight && pAim->GetPlayerClass() == EPlayerClass::Boomer && !pAim->IsFrozen();
@@ -650,11 +701,28 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	float Reaction = ReactionTime(Bot);
 	if(Sight && std::cos(std::atan2(pAim->GetPos().y - Pos.y, pAim->GetPos().x - Pos.x) - Bot.m_AimAngle) < -0.3f && AimDistance > 120)
 		Reaction *= 1.8f;
+	if(pHooker)
+		Reaction = minimum(Reaction, 0.3f);
 	const bool Noticed = Sight && Now - Bot.m_SeenTick >= (int)(Reaction * Server()->TickSpeed());
 
 	bool Hooking = false;
 	vec2 Goal;
-	if(AvoidOwnBombs(ClientId, pCharacter, &Goal))
+	// nobody alone: the closest teammate is nearer than the camp
+	CIcCharacter *pBuddy = FindClosest(ClientId, Pos, false, false);
+	const float BuddyDistance = pBuddy ? distance(Pos, pBuddy->GetPos()) : 0;
+	const bool Alone = BuddyDistance > 300 && (!m_HasCamp || BuddyDistance < distance(Pos, m_Camp));
+
+	if(pHooker && distance(Pos, pHooker->GetPos()) > 90 && FindHoldPoint(Pos, pHooker->GetPos(), &Bot.m_Anchor))
+	{
+		// dragged away: grab the wall behind and pull the other way
+		Input.m_Hook = 1;
+		Input.m_Direction = pHooker->GetPos().x > Pos.x ? -1 : 1;
+		Input.m_Jump = !Input.m_Jump;
+		Bot.m_Route = 0;
+		Bot.m_MoveStart = 0;
+		Hooking = true;
+	}
+	else if(AvoidOwnBombs(ClientId, pCharacter, &Goal))
 	{
 		Hooking = Navigate(Bot, pCharacter, Goal, true);
 	}
@@ -672,6 +740,11 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 		Hooking = Navigate(Bot, pCharacter, Bot.m_Escape, false);
 		if(distance(Pos, Bot.m_Escape) < 50)
 			Bot.m_EscapeUntil = 0;
+	}
+	else if(Alone && !Ninja && !pCharacter->PositionIsLocked() && !Bot.m_ComboTick)
+	{
+		Bot.m_NoClimb = Bot.m_NoClimb && Distance < 250;
+		Hooking = Navigate(Bot, pCharacter, pBuddy->GetPos(), false);
 	}
 	else if(m_HasCamp && distance(Pos, m_Camp) > 280 && !Ninja)
 	{
@@ -692,6 +765,10 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 
 	if(!Ninja)
 		Dodge(Bot, pCharacter);
+
+	// a boomer around: don't stand in one heap with a friend
+	if(Boomer && AimDistance < 600 && pBuddy && BuddyDistance < 90 && !pHooker && !Bot.m_Climbing && !Bot.m_Input.m_Hook && pCharacter->IsGrounded())
+		Input.m_Direction = pBuddy->GetPos().x > Pos.x ? -1 : 1;
 
 	// a katana dash only goes on while the katana stays in hand
 	if(Ninja && pCharacter->m_DartLifeSpan > 0)
