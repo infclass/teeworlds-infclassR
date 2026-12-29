@@ -446,6 +446,9 @@ void CIcGameController::DoPlayerInfection(CIcPlayer *pPlayer, CIcPlayer *pInfect
 			Server()->RoundStatistics()->OnScoreEvent(InfectedByCid, EScoreEvent::INFECTION,
 				pInfectiousPlayer->GetClass(), Server()->ClientName(InfectedByCid), Console());
 			GameServer()->SendScoreSound(InfectedByCid);
+
+			// a zombie appearing in the middle of the team starts an avalanche
+			HoldNewZombie(pPlayer, InfectedByCid);
 		}
 	}
 
@@ -461,6 +464,31 @@ void CIcGameController::DoPlayerInfection(CIcPlayer *pPlayer, CIcPlayer *pInfect
 			Server()->RoundStatistics()->OnScoreEvent(pHook->GetCid(), EScoreEvent::HELP_HOOK_INFECTION, pHook->GetPlayerClass(), Server()->ClientName(pHook->GetCid()), Console());
 			GameServer()->SendScoreSound(pHook->GetCid());
 		}
+	}
+}
+
+void CIcGameController::HoldNewZombie(CIcPlayer *pPlayer, int InfectedByCid)
+{
+	CIcCharacter *pCharacter = pPlayer->GetCharacter();
+	if(!pCharacter || !pCharacter->IsAlive())
+		return; // will respawn anyway
+
+	if(Config()->m_InfNewZombie == 1)
+	{
+		pCharacter->Freeze(Config()->m_InfNewZombieFreeze, InfectedByCid, FREEZEREASON_INFECTION);
+	}
+	else if(Config()->m_InfNewZombie == 2)
+	{
+		SpawnContext Context;
+		if(!TryRespawn(pPlayer, &Context))
+			return;
+
+		GameServer()->CreateDeath(pCharacter->GetPos(), pPlayer->GetCid());
+		pCharacter->ResetHook();
+		pCharacter->ResetVelocity();
+		pCharacter->SetPosition(Context.SpawnPos);
+		pCharacter->GrantSpawnProtection(g_Config.m_InfSpawnProtectionTime / 1000.0f);
+		GameServer()->CreatePlayerSpawn(Context.SpawnPos, GetMaskForPlayerWorldEvent(pPlayer->GetCid()));
 	}
 }
 

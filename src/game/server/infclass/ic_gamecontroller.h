@@ -199,6 +199,7 @@ public:
 	void OnReset() override;
 
 	void DoPlayerInfection(CIcPlayer *pPlayer, CIcPlayer *pInfectiousPlayer, EPlayerClass PreviousClass);
+	void HoldNewZombie(CIcPlayer *pPlayer, int InfectedByCid);
 	void MaybeDropPickup(CIcCharacter *pVictim);
 
 	void OnHeroFlagCollected(int ClientId);

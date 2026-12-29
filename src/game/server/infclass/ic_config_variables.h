@@ -38,6 +38,8 @@ MACRO_CONFIG_STR(InfEvent, inf_event, 64, "", CFGFLAG_SERVER, "Special event")
 MACRO_CONFIG_STR(InfDefaultRoundType, inf_default_round_type, 64, "", CFGFLAG_SERVER, "Default round type")
 
 MACRO_CONFIG_INT(InfBotTeach, inf_bot_teach, 1, 0, 1, CFGFLAG_SERVER, "Players may teach bots with !rec and !boom (turn off on a public server)")
+MACRO_CONFIG_INT(InfNewZombie, inf_new_zombie, 2, 0, 2, CFGFLAG_SERVER, "What happens to a human turned into a zombie: 0 nothing, 1 frozen for a moment, 2 sent to the zombie spawn")
+MACRO_CONFIG_INT(InfNewZombieFreeze, inf_new_zombie_freeze, 3, 1, 30, CFGFLAG_SERVER, "Seconds a new zombie stays frozen (inf_new_zombie 1)")
 MACRO_CONFIG_INT(InfBots, inf_bots, 0, 0, 16, CFGFLAG_SERVER, "Number of bots (they join only while a real player is playing)")
 MACRO_CONFIG_INT(InfMinPlayers, inf_min_players, 2, 0, 64, CFGFLAG_SERVER, "Minimum number of players to start the round")
 MACRO_CONFIG_INT(InfTeamBalanceSeconds, inf_teambalance_seconds, 10, 0, 1000, CFGFLAG_SERVER, "How many seconds to wait before autobalancing teams")
