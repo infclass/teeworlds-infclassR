@@ -22,7 +22,7 @@
 #include <string>
 
 static constexpr float TILE = 32.0f;
-static constexpr int MAX_ROUTES = 400;
+static constexpr int MAX_ROUTES = 1500;
 static constexpr int MAX_ROUTE_TICKS = 400;
 
 int CBotManager::TileOf(vec2 Pos) const
@@ -49,16 +49,29 @@ void CBotManager::LoadMapData()
 	for(SBot &Bot : m_aBots)
 		Bot.m_Route = 0;
 
+	// what the bots know out of the box, then what the players taught on top
+	LoadRoutes("botbase", true);
+	LoadRoutes("botdata", false);
+}
+
+void CBotManager::LoadRoutes(const char *pFolder, bool Base)
+{
 	char aPath[IO_MAX_PATH_LENGTH];
-	str_format(aPath, sizeof(aPath), "botdata/%s.txt", m_aLoadedMap);
+	str_format(aPath, sizeof(aPath), "%s/%s.txt", pFolder, m_aLoadedMap);
 	char *pData = GameServer()->Storage()->ReadFileStr(aPath, IStorage::TYPE_ALL);
 	if(!pData)
 		return;
 
 	SRoute Route;
 	int NumFrames = 0;
-	for(const char *pLine = pData; pLine && *pLine;)
+	for(const char *pNext = pData; pNext && *pNext;)
 	{
+		// one line at a time: scanning the whole big file again for every line is slow
+		char aLine[160];
+		const char *pEnd = str_find(pNext, "\n");
+		str_truncate(aLine, sizeof(aLine), pNext, pEnd ? (int)(pEnd - pNext) : str_length(pNext));
+		pNext = pEnd ? pEnd + 1 : nullptr;
+		const char *pLine = aLine;
 		float x, y, VelX, VelY;
 		int a, b, c, d, e;
 		if(NumFrames > 0 && std::sscanf(pLine, "%d %d %d %d %d", &a, &b, &c, &d, &e) == 5)
@@ -74,15 +87,11 @@ void CBotManager::LoadMapData()
 		else if(std::sscanf(pLine, "route %f %f %f %f %d %d %d", &x, &y, &VelX, &VelY, &a, &b, &c) == 7 &&
 			a >= 0 && b >= 0 && a < (int)m_vTrail.size() && b < (int)m_vTrail.size() && c > 0 && c <= MAX_ROUTE_TICKS)
 		{
-			Route = SRoute{vec2(x, y), vec2(VelX, VelY), a, b, 0, {}};
+			Route = SRoute{vec2(x, y), vec2(VelX, VelY), a, b, 0, {}, Base};
 			NumFrames = c;
 		}
 		else if(std::sscanf(pLine, "trail %d", &a) == 1 && a >= 0 && a < (int)m_vTrail.size())
 			m_vTrail[a] = true;
-
-		pLine = str_find(pLine, "\n");
-		if(pLine)
-			pLine++;
 	}
 	free(pData);
 	dbg_msg("bots", "learned from %s: %d ways, %d boom spots", aPath, (int)m_vRoutes.size(), (int)m_vMarks.size());
@@ -107,6 +116,8 @@ void CBotManager::SaveMapData() const
 	}
 	for(const SRoute &Route : m_vRoutes)
 	{
+		if(Route.m_Base)
+			continue;
 		str_format(aLine, sizeof(aLine), "route %f %f %f %f %d %d %d\n", Route.m_Pos.x, Route.m_Pos.y, Route.m_Vel.x, Route.m_Vel.y, Route.m_From, Route.m_To, (int)Route.m_vFrames.size());
 		Data += aLine;
 		for(const SFrame &Frame : Route.m_vFrames)
@@ -165,9 +176,8 @@ void CBotManager::Command(int ClientId, const char *pCommand)
 		m_vRoutes.clear();
 		m_RoutesFrom.clear();
 		std::fill(m_vTrail.begin(), m_vTrail.end(), false);
-		for(SBot &Bot : m_aBots)
-			Bot.m_Route = 0;
 		SaveMapData();
+		LoadMapData();
 		Reply("Боты забыли все записанные пробежки на этой карте (метки !boom остались)");
 		return;
 	}
@@ -213,6 +223,12 @@ void CBotManager::SaveRoute(int ClientId, int Start, int End)
 	SRoute Route{vMoments[Start].m_Pos, vMoments[Start].m_Vel, From, To, 0, {}};
 	for(int i = Start + 1; i <= End; i++)
 		Route.m_vFrames.push_back(vMoments[i].m_Frame);
+
+	CIcCharacter *pCharacter = m_pController->GetCharacter(ClientId);
+	vec2 Landing;
+	const vec2 Target((To % GameServer()->Collision()->GetWidth()) * TILE + TILE / 2, (To / GameServer()->Collision()->GetWidth()) * TILE + TILE / 2);
+	if(!pCharacter || !SimulateRoute(pCharacter, Route, 0.0f, &Landing, true) || distance(Landing, Target) > 80)
+		return;
 
 	for(SRoute &Old : m_vRoutes)
 	{
@@ -324,7 +340,7 @@ void CBotManager::UpdateTeaching()
 }
 
 // where a bot lands if it repeats the way from its own position, Twist turns the hook aim a bit
-bool CBotManager::SimulateRoute(CIcCharacter *pCharacter, const SRoute &Route, float Twist, vec2 *pEnd) const
+bool CBotManager::SimulateRoute(CIcCharacter *pCharacter, const SRoute &Route, float Twist, vec2 *pEnd, bool FromRouteStart) const
 {
 	CCollision *pCollision = GameServer()->Collision();
 	const CCharacterCore *pReal = pCharacter->Core();
@@ -338,6 +354,14 @@ bool CBotManager::SimulateRoute(CIcCharacter *pCharacter, const SRoute &Route, f
 	Core.m_Jumps = pReal->m_Jumps;
 	Core.m_Infected = pReal->m_Infected;
 	Core.m_Solo = pReal->m_Solo;
+
+	if(FromRouteStart)
+	{
+		Core.m_Pos = Core.m_HookPos = Route.m_Pos;
+		Core.m_Vel = Route.m_Vel;
+		Core.m_Jumped = 0;
+		Core.m_JumpedTotal = 0;
+	}
 
 	CCharacterCore::CParams Params(&pCharacter->GetPlayer()->m_NextTuningParams);
 	CNetObj_PlayerInput Input = {};

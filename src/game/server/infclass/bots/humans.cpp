@@ -560,6 +560,9 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 		Hooking = Bot.m_Input.m_Hook;
 	}
 
+	if(!Ninja)
+		Dodge(Bot, pCharacter);
+
 	// a katana dash only goes on while the katana stays in hand
 	if(Ninja && pCharacter->m_DartLifeSpan > 0)
 	{

@@ -138,6 +138,8 @@ void CBotManager::FindPath(vec2 From, vec2 To, std::vector<int> &Path) const
 			const int Next = ny * Width + nx;
 			if(!m_vTrail.empty() && m_vTrail[Next])
 				Price *= 0.6f; // players go this way
+			if(m_ActiveAvoid && m_vAvoid[Next] == m_ActiveAvoid)
+				Price += 7.0f;
 			if(!m_vStuckUntil.empty() && Server()->Tick() < m_vStuckUntil[Next])
 				Price += 12.0f;
 			Relax(Next, vCost[Index] + Price);
@@ -229,6 +231,37 @@ int CBotManager::LedgeSide(vec2 Pos, vec2 Waypoint) const
 }
 
 // a hookable spot above that brings the bot closer to the waypoint
+// look for another way in than the one everybody takes
+void CBotManager::Flank(vec2 Pos, vec2 Goal, std::vector<int> &Path)
+{
+	CCollision *pCollision = GameServer()->Collision();
+	const int Width = pCollision->GetWidth();
+	if((int)m_vAvoid.size() != Width * pCollision->GetHeight())
+		m_vAvoid.assign(Width * pCollision->GetHeight(), 0);
+
+	m_AvoidStamp++;
+	for(int Node : Path)
+	{
+		const float Distance = distance(vec2(Node % Width, Node / Width) * 32.0f, Goal);
+		if(Distance > 150 && Distance < 650)
+		{
+			for(int Offset : {0, -1, 1, -Width, Width})
+			{
+				if(Node + Offset >= 0 && Node + Offset < (int)m_vAvoid.size())
+					m_vAvoid[Node + Offset] = m_AvoidStamp;
+			}
+		}
+	}
+
+	std::vector<int> Other;
+	m_ActiveAvoid = m_AvoidStamp;
+	FindPath(Pos, Goal, Other);
+	m_ActiveAvoid = 0;
+	// not worth it if it is a journey of its own
+	if(!Other.empty() && Other.size() < Path.size() * 8 / 5 + 8)
+		Path = Other;
+}
+
 // the next steps of this path get expensive for a while
 void CBotManager::MarkStuck(vec2 Pos, const std::vector<int> &Path)
 {

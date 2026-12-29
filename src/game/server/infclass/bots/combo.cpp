@@ -230,6 +230,10 @@ void CBotManager::UpdateCombo()
 			// the boomer went off under the jumper
 			m_LaunchTick = Now;
 			SAY(m_Jumper, s_apFly, 0.7f);
+			// standing inside each other the blast would throw sideways: send the rider up
+			CIcCharacter *pRider = m_pController->GetCharacter(m_Jumper);
+			if(pRider && m_OnHeadInside)
+				pRider->SetVelocity(vec2(pRider->Velocity().x * 0.15f, -maximum(length(pRider->Velocity()), 30.0f)));
 		}
 		else if(!(m_Requested ? AnyZombie(m_Jumper) : Zombie(m_Jumper)) || !AnyZombie(m_Boomer) || Now > m_ComboStart + TickSpeed * (m_Requested ? 25 : 12))
 			EndCombo(m_AskTick ? 20 : 5);
@@ -266,7 +270,7 @@ void CBotManager::UpdateCombo()
 		for(int j = 0; j < MAX_CLIENTS; j++)
 		{
 			CIcCharacter *pRider = Server()->ClientIsBot(j) ? nullptr : AnyZombie(j);
-			if(pRider && absolute(pRider->GetPos().x - Pos.x) < 30 && pRider->GetPos().y < Pos.y - 20 && pRider->GetPos().y > Pos.y - 45)
+			if(pRider && distance(pRider->GetPos(), Pos) < 24 && length(pRider->Velocity()) < 1)
 			{
 				m_Boomer = b;
 				m_Jumper = j;
@@ -394,10 +398,13 @@ bool CBotManager::PlayCombo(int ClientId, CIcCharacter *pCharacter)
 		if(absolute(Want) > 4)
 			Input.m_Direction = Want > 0 ? 1 : -1;
 		// hop onto the head
-		if(absolute(Delta.x) < 90 && absolute(Delta.x) > 10 && Delta.y < 20 && pCharacter->IsGrounded())
+		if(absolute(Delta.x) < 90 && Delta.y < -40 && pCharacter->IsGrounded())
 			Input.m_Jump = Now % 10 < 5;
-		if(absolute(Delta.x) < 24 && Delta.y > 15 && Delta.y < 75)
+		if(absolute(Delta.x) < 24 && absolute(Delta.y) < 75)
+		{
 			m_OnHeadTick = Now;
+			m_OnHeadInside = length(Delta) < 45;
+		}
 		return true;
 	}
 
@@ -407,8 +414,9 @@ bool CBotManager::PlayCombo(int ClientId, CIcCharacter *pCharacter)
 		Input.m_Direction = Off > 0 ? 1 : -1;
 
 	// the boomer goes off when the friend is right on top
-	if(absolute(Delta.x) < 12 && Delta.y < -12 && Delta.y > -75)
+	if(absolute(Delta.x) < 12 && Delta.y <= 8 && Delta.y > -75)
 	{
+		m_OnHeadInside = length(Delta) < 45;
 		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 		Bot.m_WasAlive = false;
 		m_OnHeadTick = Now;

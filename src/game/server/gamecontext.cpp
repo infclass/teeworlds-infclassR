@@ -2155,6 +2155,12 @@ void CGameContext::OnSayNetMessage(const CNetMsg_Cl_Say *pMsg, int ClientId, con
 		pPlayer->m_BotCommandTick = Server()->Tick();
 	}
 
+	for(const char *pWord : {"pull me", "вытащи", "подтяни"})
+	{
+		if(str_utf8_find_nocase(pMsg->m_pMessage, pWord))
+			pPlayer->m_PullRequestTick = Server()->Tick();
+	}
+
 	// bot boomers come when a zombie asks for it
 	for(const char *pWord : {"launch", "boom me", "подкинь", "взорви"})
 	{

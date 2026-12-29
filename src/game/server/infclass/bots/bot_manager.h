@@ -70,6 +70,7 @@ private:
 		int m_To;
 		int m_BadUntil; // bots failed it lately
 		std::vector<SFrame> m_vFrames;
+		bool m_Base = false; // came with the game, not to be saved again
 	};
 
 	// what a real player is doing right now, while recording
@@ -117,6 +118,11 @@ private:
 		int m_ProgressPosTick;
 		int m_LastNavigate;
 		int m_NextSwing;
+
+		bool m_Flank; // likes to come from the other side
+		int m_DodgeUntil;
+		int m_DodgeDirection;
+		int m_NextDodge;
 		vec2 m_AimError;
 		CNetObj_PlayerInput m_Input;
 
@@ -191,7 +197,8 @@ private:
 	int TileOf(vec2 Pos) const;
 	void AddRouteIndex(int Route);
 	bool Replay(SBot &Bot, CIcCharacter *pCharacter);
-	bool SimulateRoute(CIcCharacter *pCharacter, const SRoute &Route, float Twist, vec2 *pEnd) const;
+	bool SimulateRoute(CIcCharacter *pCharacter, const SRoute &Route, float Twist, vec2 *pEnd, bool FromRouteStart = false) const;
+	void LoadRoutes(const char *pFolder, bool Base);
 	bool FollowRoute(SBot &Bot, CIcCharacter *pCharacter, vec2 *pWaypoint);
 
 	std::vector<SRoute> m_vRoutes;
@@ -262,6 +269,12 @@ private:
 	void FindPath(vec2 From, vec2 To, std::vector<int> &Path) const;
 	vec2 NextWaypoint(const std::vector<int> &Path, vec2 Pos, vec2 Target) const;
 	int LedgeSide(vec2 Pos, vec2 Waypoint) const;
+	void Flank(vec2 Pos, vec2 Goal, std::vector<int> &Path);
+	void Dodge(SBot &Bot, CIcCharacter *pCharacter);
+	bool AskForPull(int ClientId, float Range);
+	void UpdatePull();
+	void PlayPull(int ClientId, CIcCharacter *pCharacter);
+	void AnswerPullRequests();
 	void MarkStuck(vec2 Pos, const std::vector<int> &Path);
 	bool FindSwingPoint(vec2 Pos, int Direction, vec2 *pAnchor) const;
 	bool FindHookPoint(vec2 Pos, vec2 Waypoint, vec2 *pAnchor) const;
@@ -284,6 +297,7 @@ private:
 	bool m_Agreed = false;
 	bool m_Requested = false; // a real zombie called the boomer
 	int m_aAnswered[MAX_CLIENTS] = {}; // tick of the last request dealt with
+	bool m_OnHeadInside = false;
 	int m_OnHeadTick = 0; // the last time the jumper was in place
 	int m_NextLaugh = 0;
 	int m_NextThanks = 0; // one "thx" now and then is enough
@@ -298,6 +312,17 @@ private:
 	};
 	std::vector<SChatLine> m_vChat;
 	int m_NextChatSlot = 0;
+
+	// one bot pulling another one (or a player) up with the hook
+	int m_Puller = -1;
+	int m_Pulled = -1;
+	int m_PullStart = 0;
+	int m_NextPull = 0;
+	int m_aPullAnswered[MAX_CLIENTS] = {};
+
+	std::vector<int> m_vAvoid; // tiles the straight way takes, for flankers
+	int m_AvoidStamp = 0;
+	int m_ActiveAvoid = 0; // the stamp FindPath has to steer clear of
 
 	std::vector<int> m_vStuckUntil; // tiles where bots got stuck lately
 	int m_ThinkBudget = 0; // moves the planner may still try in this tick

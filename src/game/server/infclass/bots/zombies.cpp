@@ -174,6 +174,10 @@ void CBotManager::PlayZombie(int ClientId, CIcCharacter *pCharacter)
 	if(Bot.m_Climbing && !(Class == EPlayerClass::Boomer && ShouldExplode(ClientId, Pos)))
 		return;
 
+	// a boomer running in does not care who aims at it
+	if(Class != EPlayerClass::Boomer && Class != EPlayerClass::Witch)
+		Dodge(Bot, pCharacter);
+
 	// jumping tricks
 	const bool WantsUp = Goal.y < Pos.y + 32;
 	if((Class == EPlayerClass::Bat && WantsUp && Distance < 500) ||

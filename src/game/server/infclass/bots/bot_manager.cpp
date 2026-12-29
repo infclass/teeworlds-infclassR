@@ -53,6 +53,7 @@ void CBotManager::Tick()
 	UpdateCombo();
 	UpdateReactions();
 	UpdateTeaching();
+	UpdatePull();
 	SendQueuedChat();
 
 	for(int i = 0; i < MAX_CLIENTS; i++)
@@ -89,6 +90,8 @@ void CBotManager::OnRoundStart()
 	m_NextThanks = 0;
 	m_NextChatSlot = 0;
 	m_vStuckUntil.clear();
+	m_Puller = m_Pulled = -1;
+	m_NextPull = 0;
 	std::fill_n(m_aPanicked, MAX_CLIENTS, false);
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
@@ -185,6 +188,7 @@ void CBotManager::RemoveBot(int ClientId)
 
 void CBotManager::NewIdentity(int ClientId)
 {
+	m_aBots[ClientId].m_Flank = Rand() < 0.5f;
 	char aName[64];
 	str_format(aName, sizeof(aName), "%s%s%s", Pick(s_apNickStart), Pick(s_apNickCore), Pick(s_apNickEnd));
 	aName[MAX_NAME_LENGTH - 1] = 0;
@@ -387,6 +391,8 @@ void CBotManager::Think(int ClientId, CIcPlayer *pPlayer)
 		PlayZombie(ClientId, pCharacter);
 	else
 		PlayHuman(ClientId, pCharacter);
+
+	PlayPull(ClientId, pCharacter);
 }
 
 // seconds between seeing something and doing something about it
@@ -507,6 +513,7 @@ bool CBotManager::Navigate(SBot &Bot, CIcCharacter *pCharacter, vec2 Goal, bool 
 	else if(Now > Bot.m_ProgressPosTick + TickSpeed * 3 && distance(Pos, Goal) > 150 && !pCharacter->IsFrozen() && !pCharacter->PositionIsLocked())
 	{
 		MarkStuck(Pos, Bot.m_Path);
+		AskForPull(pCharacter->GetPlayer()->GetCid(), 370);
 		Bot.m_ProgressPosTick = Now;
 		Bot.m_NextPlan = 0;
 		Bot.m_HookUntil = Now;
@@ -518,6 +525,8 @@ bool CBotManager::Navigate(SBot &Bot, CIcCharacter *pCharacter, vec2 Goal, bool 
 	if(Now >= Bot.m_NextPlan)
 	{
 		FindPath(Pos, Goal, Bot.m_Path);
+		if(Bot.m_Flank && pCharacter->IsInfected() && !Direct && distance(Pos, Goal) > 450)
+			Flank(Pos, Goal, Bot.m_Path);
 		Bot.m_NextPlan = Now + (Focused ? TickSpeed / 5 : TickSpeed / 2);
 		Bot.m_AimError = vec2(Rand() - 0.5f, Rand() - 0.5f) * (Focused ? 0.0f : Rage ? 120.0f : 40.0f);
 	}
