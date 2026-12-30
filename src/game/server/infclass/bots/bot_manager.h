@@ -237,6 +237,8 @@ private:
 	void ChooseClass(CIcPlayer *pPlayer);
 	CIcCharacter *PickTarget(int ClientId, vec2 From) const;
 	bool EscapeSpot(vec2 From, vec2 *pSpot) const;
+	bool Swarmed(int ClientId, vec2 Pos) const;
+	bool Risky(int ClientId, CIcCharacter *pCharacter, vec2 Goal) const;
 	bool FindHoldPoint(vec2 Pos, vec2 Puller, vec2 *pAnchor) const;
 	bool HeroErrand(int ClientId, CIcCharacter *pCharacter, vec2 *pGoal, bool *pPlacing);
 	bool FindTurretSpot(int ClientId, vec2 From, vec2 *pSpot) const;

@@ -141,7 +141,7 @@ void CBotManager::UpdateTeam()
 		else
 			Defenders++;
 	}
-	const bool Overrun = Zombies >= 2 && (Zombies > Defenders || (Lost && Zombies >= Defenders / 2));
+	const bool Overrun = Zombies >= 2 && (Zombies * 3 >= Defenders * 2 || (Lost && Zombies >= Defenders / 2));
 
 	// bots stay with a real player, unless the place he is in is falling
 	const bool Retreating = m_RetreatTick && Now < m_RetreatTick + TickSpeed * 12;
@@ -151,7 +151,7 @@ void CBotManager::UpdateTeam()
 		m_HasCamp = true;
 		return;
 	}
-	if(m_HasCamp && !(Overrun && Now > m_CampTick + TickSpeed * 4))
+	if(m_HasCamp && !(Overrun && Now > m_CampTick + TickSpeed * 3))
 		return;
 
 	// the middle of the team: whoever has the most friends around

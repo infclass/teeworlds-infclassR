@@ -754,7 +754,7 @@ bool CIcCharacter::TakeDamage(const vec2 &Force, float FloatDmg, int From, EDama
 
 	// the easier game against bots: a zombie bot has to get through the armor first
 	if(Mode == TAKEDAMAGEMODE::INFECTION && Config()->m_InfBotShield > 0 && GetArmor() > 0 &&
-		Server()->ClientIsBot(From) && (Config()->m_InfBotShieldBots || !Server()->ClientIsBot(GetCid())))
+		Server()->ClientIsBot(From))
 	{
 		Mode = TAKEDAMAGEMODE::NOINFECTION;
 	}

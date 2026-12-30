@@ -3497,7 +3497,7 @@ void CIcGameController::Tick()
 				for(int i = 0; i < MAX_CLIENTS; i++)
 				{
 					CIcCharacter *pCharacter = GetCharacter(i);
-					if(pCharacter && pCharacter->IsHuman() && (Config()->m_InfBotShieldBots || !Server()->ClientIsBot(i)))
+					if(pCharacter && pCharacter->IsHuman())
 						pCharacter->GiveArmor(Config()->m_InfBotShield);
 				}
 			}

@@ -5,6 +5,7 @@
 #include <game/collision.h>
 #include <game/server/gamecontext.h>
 #include <game/server/infclass/entities/scientist-mine.h>
+#include <game/server/infclass/entities/biologist-mine.h>
 #include <engine/shared/config.h>
 #include <game/server/infclass/entities/engineer-wall.h>
 #include <game/server/infclass/entities/hero-flag.h>
@@ -309,6 +310,103 @@ bool CBotManager::EscapeSpot(vec2 From, vec2 *pSpot) const
 	return Found;
 }
 
+// more zombies coming than hands to stop them: time to go, not to wait till one bites
+bool CBotManager::Swarmed(int ClientId, vec2 Pos) const
+{
+	int Zombies = 0;
+	int Friends = 1;
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		const CIcCharacter *pOther = i != ClientId ? m_pController->GetCharacter(i) : nullptr;
+		if(!pOther || !pOther->IsAlive() || pOther->IsInvisible())
+			continue;
+		const float Away = distance(Pos, pOther->GetPos());
+		if(!pOther->IsInfected())
+			Friends += Away < 250;
+		else if(!pOther->IsFrozen() && (Away < 200 || (Away < 500 && !GameServer()->Collision()->IntersectLine(Pos, pOther->GetPos()))))
+			Zombies++;
+	}
+	return Zombies >= 2 && Zombies >= Friends;
+}
+
+// walking there means walking at the zombies, or out in front of our own mines
+bool CBotManager::Risky(int ClientId, CIcCharacter *pCharacter, vec2 Goal) const
+{
+	const vec2 Pos = pCharacter->GetPos();
+	bool Known = false;
+	vec2 Side(0, 0); // where the trouble comes from
+	float Nearest = 900;
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		const CIcCharacter *pZombie = i != ClientId ? m_pController->GetCharacter(i) : nullptr;
+		if(!pZombie || !pZombie->IsAlive() || !pZombie->IsInfected() || pZombie->IsInvisible() || pZombie->IsFrozen())
+			continue;
+		const vec2 At = pZombie->GetPos();
+		const float Away = distance(Pos, At);
+		if(Away < Nearest)
+		{
+			Nearest = Away;
+			Side = At;
+			Known = true;
+		}
+		if(Away > 600)
+			continue;
+		// ends up much closer to him, or the way leads right past him
+		vec2 Passing;
+		if(distance(Goal, At) < 300 && distance(Goal, At) < Away - 60)
+			return true;
+		if(closest_point_on_line(Pos, Goal, At, Passing) && distance(Passing, At) < 120 && distance(Passing, Pos) > 40)
+			return true;
+	}
+	if(!Known)
+	{
+		for(const vec2 &Spawn : m_pController->InfectedSpawns())
+		{
+			if(distance(Pos, Spawn) < Nearest)
+			{
+				Nearest = distance(Pos, Spawn);
+				Side = Spawn;
+				Known = true;
+			}
+		}
+	}
+	if(!Known)
+		return false;
+
+	const auto InFront = [&](const CPlacedObject &Trap) {
+		for(int i = 0; i <= 4; i++)
+		{
+			const vec2 Point = mix(Trap.GetPos(), Trap.SecondPosition(), i / 4.0f);
+			vec2 OnWay;
+			// the way crosses it and leaves us on the zombies' side of it
+			if(closest_point_on_line(Pos, Goal, Point, OnWay) && distance(OnWay, Point) < 70 &&
+				distance(Goal, Side) < distance(Point, Side) - 40)
+				return true;
+		}
+		return false;
+	};
+	CGameWorld *pWorld = pCharacter->GameWorld();
+	for(TEntityPtr<CScientistMine> p = pWorld->FindFirst<CScientistMine>(); p; ++p)
+		if(InFront(*p))
+			return true;
+	for(TEntityPtr<CBiologistMine> p = pWorld->FindFirst<CBiologistMine>(); p; ++p)
+		if(InFront(*p))
+			return true;
+	for(TEntityPtr<CMercenaryBomb> p = pWorld->FindFirst<CMercenaryBomb>(); p; ++p)
+		if(InFront(*p))
+			return true;
+	for(TEntityPtr<CSoldierBomb> p = pWorld->FindFirst<CSoldierBomb>(); p; ++p)
+		if(InFront(*p))
+			return true;
+	for(TEntityPtr<CEngineerWall> p = pWorld->FindFirst<CEngineerWall>(); p; ++p)
+		if(InFront(*p))
+			return true;
+	for(TEntityPtr<CLooperWall> p = pWorld->FindFirst<CLooperWall>(); p; ++p)
+		if(InFront(*p))
+			return true;
+	return false;
+}
+
 // where this class wants to be when no zombie is breathing down its neck
 bool CBotManager::HumanGoal(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pZombie, vec2 *pGoal)
 {
@@ -455,6 +553,8 @@ void CBotManager::Roam(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pFr
 				Crowded = pOther && pOther->IsAlive() && !pOther->IsInfected() && distance(pOther->GetPos(), Spot) < 100;
 			}
 			if(Crowded && Try < 6)
+				continue;
+			if(Risky(ClientId, pCharacter, Spot))
 				continue;
 			Bot.m_Roam = Spot;
 			break;
@@ -911,7 +1011,8 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	// a ninja left on his own doesn't fight, he has the legs to get away
 	const CIcCharacter *pNear = FindClosest(ClientId, Pos, false, false);
 	const bool LoneNinja = Ninja && (!pNear || distance(Pos, pNear->GetPos()) > 400);
-	const bool Close = (Visible && Distance < 260) || (Boomer && AimDistance < 420) || (LoneNinja && Visible && Distance < 500);
+	const bool Crowd = Swarmed(ClientId, Pos);
+	const bool Close = Crowd || (Visible && Distance < 260) || (Boomer && AimDistance < 420) || (LoneNinja && Visible && Distance < 500);
 	// it takes a moment to notice an enemy
 	const bool Sight = InSight && AimDistance < 700;
 	// somebody who ducked behind a corner for a second is not a surprise again
@@ -955,14 +1056,14 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	{
 		Hooking = Navigate(Bot, pCharacter, Goal, true);
 	}
-	else if(!pCharacter->PositionIsLocked() && (!Ninja || LoneNinja) && ((Noticed && Close) || Now < Bot.m_EscapeUntil))
+	else if(!pCharacter->PositionIsLocked() && (!Ninja || LoneNinja) && ((Noticed && Close) || Crowd || Now < Bot.m_EscapeUntil))
 	{
 		// pick the way out once and stick to it for a moment, no dithering
 		if(Now >= Bot.m_EscapeUntil)
 		{
 			if(!EscapeSpot(Pos, &Bot.m_Escape))
 				Bot.m_Escape = Pos + vec2(pZombie->GetPos().x > Pos.x ? -250.0f : 250.0f, -100);
-			Bot.m_EscapeUntil = Now + Server()->TickSpeed() * 3 / 2;
+			Bot.m_EscapeUntil = Now + Server()->TickSpeed() * (Crowd ? 3 : 3 / 2.0f);
 		}
 		// planning a climb takes the hands off the gun, only do it with some room
 		Bot.m_NoClimb = Bot.m_NoClimb && Distance < 350;
@@ -986,7 +1087,7 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 		if(!Placing)
 			Hooking = Navigate(Bot, pCharacter, Goal, false);
 	}
-	else if(pPatient && !(Noticed && Distance < 200))
+	else if(pPatient && !(Noticed && Distance < 200) && !Risky(ClientId, pCharacter, pPatient->GetPos()))
 	{
 		Hooking = Navigate(Bot, pCharacter, pPatient->GetPos(), false);
 	}
@@ -995,18 +1096,18 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 		if(!Placing)
 			Hooking = Navigate(Bot, pCharacter, Goal, false);
 	}
-	else if(Alone && !pCharacter->PositionIsLocked() && !Bot.m_ComboTick)
+	else if(Alone && !pCharacter->PositionIsLocked() && !Bot.m_ComboTick && !Risky(ClientId, pCharacter, pBuddy->GetPos()))
 	{
 		Bot.m_NoClimb = Bot.m_NoClimb && Distance < 250;
 		Hooking = Navigate(Bot, pCharacter, pBuddy->GetPos(), false);
 	}
-	else if(m_HasCamp && distance(Pos, m_Camp) > 280)
+	else if(m_HasCamp && distance(Pos, m_Camp) > 280 && !Risky(ClientId, pCharacter, m_Camp))
 	{
 		// to the team; no time to plan jumps with a zombie on the heels
 		Bot.m_NoClimb = Bot.m_NoClimb && Distance < 250;
 		Hooking = Navigate(Bot, pCharacter, m_Camp, false);
 	}
-	else if(HumanGoal(ClientId, pCharacter, pZombie, &Goal))
+	else if(HumanGoal(ClientId, pCharacter, pZombie, &Goal) && !Risky(ClientId, pCharacter, Goal))
 	{
 		Hooking = Navigate(Bot, pCharacter, Goal, false);
 	}
