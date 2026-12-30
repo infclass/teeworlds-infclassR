@@ -333,14 +333,6 @@ bool CBotManager::HumanGoal(int ClientId, CIcCharacter *pCharacter, CIcCharacter
 			}
 		}
 		return false;
-	case EPlayerClass::Ninja:
-		// the ninja hunts
-		if(pZombie && distance(Pos, pZombie->GetPos()) < 700)
-		{
-			*pGoal = pZombie->GetPos();
-			return true;
-		}
-		return false;
 	default:
 		return false;
 	}
@@ -584,7 +576,7 @@ bool CBotManager::BuildWall(int ClientId, CIcCharacter *pCharacter, float Distan
 		if(Elapsed >= TickSpeed * 2 / 5 && (Use(Input, pCharacter, WEAPON_HAMMER, vec2(0, -100)) || Elapsed > TickSpeed))
 		{
 			Bot.m_ComboTick = 0;
-			Bot.m_NextAbility = Now + TickSpeed * 10;
+			Bot.m_NextAbility = Now + TickSpeed * 4;
 			SAY(ClientId, s_apWall, 0.4f);
 		}
 		return true;
@@ -592,11 +584,76 @@ bool CBotManager::BuildWall(int ClientId, CIcCharacter *pCharacter, float Distan
 
 	if(Now < Bot.m_NextAbility || !pCharacter->IsGrounded() || Distance < 150 || Distance > 700)
 		return false;
+	const vec2 Pos = pCharacter->GetPos();
+	const CIcCharacter *pFriend = FindClosest(ClientId, Pos, false, false);
+	// on his own and chased: a wall right behind, wherever that is
+	const bool Chased = Distance < 350 && (!pFriend || distance(Pos, pFriend->GetPos()) > 400);
+	// a new wall takes the old one down, so a wall that still guards something stays
+	vec2 Standing;
+	if(FindWall(ClientId, pCharacter, &Standing) && distance(Pos, Standing) < (Chased ? 350 : 800))
+		return false;
+	if(Chased && Use(Input, pCharacter, WEAPON_HAMMER, vec2(0, -100)))
+	{
+		Bot.m_ComboTick = Now;
+		Bot.m_WallSpot = Pos;
+		Bot.m_WallTick = Now;
+		return true;
+	}
 	// in the open a wall is easy to walk around, look for a corridor first
 	if(!IsNarrow(pCharacter->GetPos()) && Distance > 350 && Now < Bot.m_NextAbility + TickSpeed * 8)
 		return false;
 	if(Use(Input, pCharacter, WEAPON_HAMMER, vec2(0, -100)))
+	{
 		Bot.m_ComboTick = Now;
+		Bot.m_WallSpot = Pos;
+		Bot.m_WallTick = Now;
+	}
+	return true;
+}
+
+// the bot's finished wall, if it has one
+bool CBotManager::FindWall(int ClientId, CIcCharacter *pCharacter, vec2 *pPos) const
+{
+	CGameWorld *pWorld = pCharacter->GameWorld();
+	if(pCharacter->GetPlayerClass() == EPlayerClass::Looper)
+	{
+		CLooperWall *pWall = FindOwn<CLooperWall>(pWorld, ClientId);
+		if(!pWall || !pWall->HasSecondPosition())
+			return false;
+		*pPos = pWall->GetPos();
+		return true;
+	}
+	CEngineerWall *pWall = FindOwn<CEngineerWall>(pWorld, ClientId);
+	if(!pWall || !pWall->HasSecondPosition())
+		return false;
+	*pPos = pWall->GetPos();
+	return true;
+}
+
+// the wall has run out: put it up again in the same place, if that is safe
+bool CBotManager::WallErrand(int ClientId, CIcCharacter *pCharacter, vec2 *pGoal, bool *pPlacing)
+{
+	SBot &Bot = m_aBots[ClientId];
+	const int Now = Server()->Tick();
+	const vec2 Pos = pCharacter->GetPos();
+	*pPlacing = false;
+	vec2 Standing;
+	if(!Bot.m_WallTick || Now > Bot.m_WallTick + Server()->TickSpeed() * 150 || Now < Bot.m_NextAbility || Bot.m_ComboTick ||
+		distance(Pos, Bot.m_WallSpot) > 800 || FindWall(ClientId, pCharacter, &Standing))
+		return false;
+	const CIcCharacter *pZombie = FindClosest(ClientId, Bot.m_WallSpot, true, false);
+	if(pZombie && distance(pZombie->GetPos(), Bot.m_WallSpot) < 450)
+		return false;
+	*pGoal = Bot.m_WallSpot;
+	if(distance(Pos, Bot.m_WallSpot) < 40 && pCharacter->IsGrounded())
+	{
+		*pPlacing = true;
+		if(Use(Bot.m_Input, pCharacter, WEAPON_HAMMER, vec2(0, -100)))
+		{
+			Bot.m_ComboTick = Now;
+			Bot.m_WallTick = Now;
+		}
+	}
 	return true;
 }
 
@@ -650,16 +707,22 @@ bool CBotManager::UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacte
 	case EPlayerClass::Medic:
 	{
 		CIcCharacter *pPatient = FindPatient(ClientId, Pos);
-		if(!pPatient || Distance < 200 || !Ready)
+		if(!pPatient || Distance < 150 || !Ready)
 			return false;
 		const vec2 ToPatient = pPatient->GetPos() - Pos;
 		const float Range = length(ToPatient);
-		const bool Grenade = Range > 120 && Range < 350 && HasAmmo(WEAPON_GRENADE) &&
-				     !GameServer()->Collision()->IntersectLine(Pos, pPatient->GetPos());
-		if(Range > 70 && !Grenade)
+		// the grenade heals everyone around the medic, worth it for a crowd
+		int Wounded = 0;
+		for(int i = 0; i < MAX_CLIENTS; i++)
+		{
+			const CIcCharacter *pOther = m_pController->GetCharacter(i);
+			Wounded += i != ClientId && pOther && pOther->IsAlive() && !pOther->IsInfected() && pOther->GetPlayerClass() != EPlayerClass::Hero &&
+				   pOther->GetArmor() < pOther->GetMaxArmor() && distance(Pos, pOther->GetPos()) < 110;
+		}
+		const bool Grenade = Wounded >= 2 && HasAmmo(WEAPON_GRENADE);
+		if(!Grenade && Range > 70)
 			return false; // still walking there
-		// aim a bit higher, grenades fall
-		if(Do(Grenade ? WEAPON_GRENADE : WEAPON_HAMMER, ToPatient - vec2(0, Grenade ? Range / 8 : 0), Grenade ? 2.0f : 0.5f))
+		if(Do(Grenade ? WEAPON_GRENADE : WEAPON_HAMMER, ToPatient, Grenade ? 1.5f : 0.4f))
 			SAY(ClientId, s_apHeal, 0.25f);
 		return true;
 	}
@@ -752,21 +815,28 @@ bool CBotManager::UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacte
 		return false;
 	}
 	case EPlayerClass::Ninja:
-		if(!Ready || Distance > 500)
+	{
+		if(!Ready || Distance > 450)
 			return false;
-		if(Distance < 300)
+		const CIcCharacter *pFriend = FindClosest(ClientId, Pos, false, false);
+		const bool Team = pFriend && distance(Pos, pFriend->GetPos()) < 400;
+		// about to get somebody: freeze it
+		const CIcCharacter *pVictim = FindClosest(ClientId, pZombie->GetPos(), false, false);
+		const bool Critical = Distance < 200 || (pVictim && distance(pVictim->GetPos(), pZombie->GetPos()) < 130);
+		if(Critical && !pZombie->IsFrozen() && HasAmmo(WEAPON_GRENADE))
 		{
-			// katana dash, at where the zombie is going to be
-			if(Do(WEAPON_HAMMER, ToZombie + pZombie->Velocity() * 4.0f, 0.7f))
+			Do(WEAPON_GRENADE, ToZombie - vec2(0, Distance / 8), 2.0f);
+			return true;
+		}
+		// a cut at one that is close, but one dash is always left to get away
+		if(Team && Distance < 200 && pCharacter->m_DartLeft > 1)
+		{
+			if(Do(WEAPON_HAMMER, ToZombie + pZombie->Velocity() * 4.0f, 1.0f))
 				SAY(ClientId, s_apNinja, 0.15f);
 			return true;
 		}
-		if(HasAmmo(WEAPON_GRENADE))
-		{
-			Do(WEAPON_GRENADE, ToZombie - vec2(0, Distance / 8), 1.5f); // flash
-			return true;
-		}
 		return false;
+	}
 	case EPlayerClass::Hero:
 		// with several in the pocket one can go down right where the fight is
 		if(Ready && Distance < 300 && CInfClassHuman::GetInstance(pCharacter)->TurretCount() > 1)
@@ -838,7 +908,10 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	const float AimDistance = pAim ? distance(Pos, pAim->GetPos()) : 0;
 	// a boomer has to be left behind long before he is in reach
 	const bool Boomer = InSight && pAim->GetPlayerClass() == EPlayerClass::Boomer && !pAim->IsFrozen();
-	const bool Close = (Visible && Distance < 260) || (Boomer && AimDistance < 420);
+	// a ninja left on his own doesn't fight, he has the legs to get away
+	const CIcCharacter *pNear = FindClosest(ClientId, Pos, false, false);
+	const bool LoneNinja = Ninja && (!pNear || distance(Pos, pNear->GetPos()) > 400);
+	const bool Close = (Visible && Distance < 260) || (Boomer && AimDistance < 420) || (LoneNinja && Visible && Distance < 500);
 	// it takes a moment to notice an enemy
 	const bool Sight = InSight && AimDistance < 700;
 	// somebody who ducked behind a corner for a second is not a surprise again
@@ -858,11 +931,15 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 
 	bool Hooking = false;
 	bool Placing = false; // the hero is putting down a turret
+	bool HoldKatana = false; // a fleeing ninja keeps the sword out, ready to dash
 	vec2 Goal;
 	// nobody alone: the closest teammate is nearer than the camp
 	CIcCharacter *pBuddy = FindClosest(ClientId, Pos, false, false);
 	const float BuddyDistance = pBuddy ? distance(Pos, pBuddy->GetPos()) : 0;
-	const bool Alone = BuddyDistance > 300 && (!m_HasCamp || BuddyDistance < distance(Pos, m_Camp));
+	// the medic is of no use away from people
+	const float Leash = pCharacter->GetPlayerClass() == EPlayerClass::Medic ? 180 : 300;
+	const bool Alone = BuddyDistance > Leash && (!m_HasCamp || pCharacter->GetPlayerClass() == EPlayerClass::Medic || BuddyDistance < distance(Pos, m_Camp));
+	CIcCharacter *pPatient = pCharacter->GetPlayerClass() == EPlayerClass::Medic ? FindPatient(ClientId, Pos) : nullptr;
 
 	if(pHooker && distance(Pos, pHooker->GetPos()) > 90 && FindHoldPoint(Pos, pHooker->GetPos(), &Bot.m_Anchor))
 	{
@@ -878,7 +955,7 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	{
 		Hooking = Navigate(Bot, pCharacter, Goal, true);
 	}
-	else if(!Ninja && !pCharacter->PositionIsLocked() && ((Noticed && Close) || Now < Bot.m_EscapeUntil))
+	else if(!pCharacter->PositionIsLocked() && (!Ninja || LoneNinja) && ((Noticed && Close) || Now < Bot.m_EscapeUntil))
 	{
 		// pick the way out once and stick to it for a moment, no dithering
 		if(Now >= Bot.m_EscapeUntil)
@@ -889,7 +966,18 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 		}
 		// planning a climb takes the hands off the gun, only do it with some room
 		Bot.m_NoClimb = Bot.m_NoClimb && Distance < 350;
-		Hooking = Navigate(Bot, pCharacter, Bot.m_Escape, false);
+		// the ninja dashes out of there, a fall gives the dash its speed
+		const vec2 Out = normalize(Bot.m_Escape - Pos - vec2(0, 120));
+		HoldKatana = Ninja && Noticed && Distance < 500 && pCharacter->m_DartLeft > 0;
+		if(Ninja && Noticed && Distance < 320 && pCharacter->m_DartLeft > 0 && pCharacter->m_DartLifeSpan <= 0 && Now >= Bot.m_NextAbility &&
+			!GameServer()->Collision()->IntersectLine(Pos, Pos + Out * 150.0f))
+		{
+			Placing = true;
+			if(Use(Input, pCharacter, WEAPON_HAMMER, Out * 200.0f))
+				Bot.m_NextAbility = Now + Server()->TickSpeed() / 2;
+		}
+		else
+			Hooking = Navigate(Bot, pCharacter, Bot.m_Escape, false);
 		if(distance(Pos, Bot.m_Escape) < 50)
 			Bot.m_EscapeUntil = 0;
 	}
@@ -898,12 +986,21 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 		if(!Placing)
 			Hooking = Navigate(Bot, pCharacter, Goal, false);
 	}
-	else if(Alone && !Ninja && !pCharacter->PositionIsLocked() && !Bot.m_ComboTick)
+	else if(pPatient && !(Noticed && Distance < 200))
+	{
+		Hooking = Navigate(Bot, pCharacter, pPatient->GetPos(), false);
+	}
+	else if((pCharacter->GetPlayerClass() == EPlayerClass::Engineer || pCharacter->GetPlayerClass() == EPlayerClass::Looper) && WallErrand(ClientId, pCharacter, &Goal, &Placing))
+	{
+		if(!Placing)
+			Hooking = Navigate(Bot, pCharacter, Goal, false);
+	}
+	else if(Alone && !pCharacter->PositionIsLocked() && !Bot.m_ComboTick)
 	{
 		Bot.m_NoClimb = Bot.m_NoClimb && Distance < 250;
 		Hooking = Navigate(Bot, pCharacter, pBuddy->GetPos(), false);
 	}
-	else if(m_HasCamp && distance(Pos, m_Camp) > 280 && !Ninja)
+	else if(m_HasCamp && distance(Pos, m_Camp) > 280)
 	{
 		// to the team; no time to plan jumps with a zombie on the heels
 		Bot.m_NoClimb = Bot.m_NoClimb && Distance < 250;
@@ -920,8 +1017,7 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 		Hooking = Bot.m_Input.m_Hook;
 	}
 
-	if(!Ninja)
-		Dodge(Bot, pCharacter);
+	Dodge(Bot, pCharacter);
 
 	// a boomer around: don't stand in one heap with a friend
 	if(Boomer && AimDistance < 600 && pBuddy && BuddyDistance < 90 && !pHooker && !Bot.m_Climbing && !Bot.m_Input.m_Hook && pCharacter->IsGrounded())
@@ -955,6 +1051,11 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 
 	if(Placing)
 		return;
+	if(HoldKatana)
+	{
+		Input.m_WantedWeapon = WEAPON_HAMMER + 1;
+		return;
+	}
 
 	// abilities are about who is coming, the gun is about who can be hit
 	if(UseAbility(ClientId, pCharacter, Noticed ? pAim : nullptr, pZombie))

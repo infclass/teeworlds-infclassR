@@ -137,6 +137,8 @@ private:
 		vec2 m_TurretSpot; // where the hero wants the next turret
 		int m_TurretSpotTick; // 0: none chosen
 		int m_NextRocket;
+		vec2 m_WallSpot; // where the engineer's last wall stood
+		int m_WallTick; // 0: none
 		vec2 m_Escape; // where it is running to
 		int m_EscapeUntil;
 		int m_BigTurnTick;
@@ -244,6 +246,8 @@ private:
 	bool PlaceTrap(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pIncoming);
 	bool IsNarrow(vec2 Pos) const;
 	bool BuildWall(int ClientId, CIcCharacter *pCharacter, float Distance);
+	bool FindWall(int ClientId, CIcCharacter *pCharacter, vec2 *pPos) const;
+	bool WallErrand(int ClientId, CIcCharacter *pCharacter, vec2 *pGoal, bool *pPlacing);
 	CIcCharacter *FindPatient(int ClientId, vec2 From) const;
 
 	// zombie classes (zombies.cpp)
