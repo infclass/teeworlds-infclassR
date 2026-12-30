@@ -3006,6 +3006,9 @@ int CIcGameController::GetMinimumInfectedForPlayers(int PlayersNumber) const
 		NumFirstInfected = InitialPlayersLimit;
 	}
 
+	if(Config()->m_InfBots > 0 && Config()->m_InfBotFirstInfected > 0)
+		NumFirstInfected = minimum(NumFirstInfected, Config()->m_InfBotFirstInfected);
+
 	return NumFirstInfected;
 }
 
@@ -3485,8 +3488,19 @@ void CIcGameController::Tick()
 		//If the infection started
 		if(IsInfectionStarted())
 		{
+			const bool JustStarted = !m_InfectedStarted;
 			m_InfectedStarted = true;
 			RoundTickAfterInitialInfection();
+
+			if(JustStarted && Config()->m_InfBots > 0 && Config()->m_InfBotShield > 0)
+			{
+				for(int i = 0; i < MAX_CLIENTS; i++)
+				{
+					CIcCharacter *pCharacter = GetCharacter(i);
+					if(pCharacter && pCharacter->IsHuman() && (Config()->m_InfBotShieldBots || !Server()->ClientIsBot(i)))
+						pCharacter->GiveArmor(Config()->m_InfBotShield);
+				}
+			}
 		}
 		else
 		{
@@ -4025,6 +4039,10 @@ float CIcGameController::GetTimeLimitMinutes() const
 		return m_RoundTimeLimitSeconds.value() / 60.0;
 
 	float BaseTimeLimit = Config()->m_SvTimelimitInSeconds ? Config()->m_SvTimelimitInSeconds / 60.0 : Config()->m_SvTimelimit;
+
+	// maps ask for 4-5 minutes, which is far too long to last against bots
+	if(Config()->m_InfBots > 0 && Config()->m_InfBotRoundMinutes > 0 && BaseTimeLimit > 0)
+		BaseTimeLimit = minimum<float>(BaseTimeLimit, Config()->m_InfBotRoundMinutes);
 
 	switch(GetRoundType())
 	{
@@ -5138,6 +5156,10 @@ void CIcGameController::OnIcCharacterDeath(CIcCharacter *pVictim, DeathContext *
 	{
 		RespawnDelay = Server()->TickSpeed() * 0.2f;
 	}
+
+	// the difficulty knob: zombie bots come back later, so the humans get a breather
+	if(m_Warmup <= 0 && pVictim->IsInfected() && Server()->ClientIsBot(pVictim->GetCid()))
+		RespawnDelay = maximum(RespawnDelay, Config()->m_InfBotZombieRespawn * Server()->TickSpeed());
 
 	pVictim->GetPlayer()->m_RespawnTick = Server()->Tick() + RespawnDelay;
 
