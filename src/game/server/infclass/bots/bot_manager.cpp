@@ -1,3 +1,4 @@
+#include <base/log.h>
 #include "bot_manager.h"
 
 #include <base/math.h>
@@ -12,6 +13,8 @@
 
 #include <algorithm>
 #include <iterator>
+
+#include <chrono>
 
 static const char *const s_apNickStart[] = {"xX", "pro", "mr", "n0", "i", "ez", "sad", "mega", "tiny", ""};
 static const char *const s_apNickCore[] = {"pelmen", "kotik", "scope", "tee", "zombi", "borsh", "lag", "toxic", "banan", "kirpich", "snusmum", "gg"};
@@ -44,8 +47,40 @@ CBotManager::CBotManager(CIcGameController *pController) :
 CGameContext *CBotManager::GameServer() const { return m_pController->GameServer(); }
 IServer *CBotManager::Server() const { return GameServer()->Server(); }
 
+// writes down when the server fell behind, to tell a slow computer from a bad network
+struct SLagWatch
+{
+	using Clock = std::chrono::steady_clock;
+	Clock::time_point m_Start = Clock::now();
+	bool m_Report;
+	explicit SLagWatch(bool Report) :
+		m_Report(Report)
+	{
+		static Clock::time_point s_Last;
+		static Clock::time_point s_Quiet;
+		const int Gap = std::chrono::duration_cast<std::chrono::milliseconds>(m_Start - s_Last).count();
+		// a long pause means a new map or an empty server, not lag
+		if(m_Report && Gap > 100 && Gap < 5000 && m_Start > s_Quiet)
+		{
+			log_warn("lag", "the server froze for %d ms", Gap);
+			s_Quiet = m_Start + std::chrono::seconds(2);
+		}
+		s_Last = m_Start;
+	}
+	~SLagWatch()
+	{
+		const int Spent = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - m_Start).count();
+		if(m_Report && Spent > 40)
+			log_warn("lag", "the bots took %d ms to think", Spent);
+	}
+};
+
 void CBotManager::Tick()
 {
+	bool RealPlayer = false;
+	for(int i = 0; i < MAX_CLIENTS; i++)
+		RealPlayer = RealPlayer || (GameServer()->m_apPlayers[i] && !Server()->ClientIsBot(i));
+	SLagWatch LagWatch(RealPlayer && Server()->Tick() % (Server()->TickSpeed() * 60 * 60) > 0);
 	m_ThinkBudget = 60;
 	UpdateBotCount();
 	if(Server()->Tick() % Server()->TickSpeed() == 0)
