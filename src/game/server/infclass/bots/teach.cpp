@@ -52,6 +52,7 @@ void CBotManager::LoadMapData()
 	// what the bots know out of the box, then what the players taught on top
 	LoadRoutes("botbase", true);
 	LoadRoutes("botdata", false);
+	LoadCamps();
 }
 
 void CBotManager::LoadRoutes(const char *pFolder, bool Base)
@@ -146,11 +147,18 @@ void CBotManager::Command(int ClientId, const char *pCommand)
 	const auto Reply = [&](const char *pText) { GameServer()->SendChatTarget(ClientId, pText); };
 	const bool Ours = str_comp_nocase(pCommand, "rec") == 0 || str_comp_nocase(pCommand, "boom") == 0 ||
 			  str_comp_nocase(pCommand, "unboom") == 0 || str_comp_nocase(pCommand, "forget") == 0;
-	if(!Ours)
+	const bool Camp = str_comp_nocase(pCommand, "camp") == 0 || str_comp_nocase(pCommand, "nocamp") == 0 || str_comp_nocase(pCommand, "uncamp") == 0;
+	if(!Ours && !Camp)
 		return;
 	if(!g_Config.m_InfBotTeach)
 	{
 		Reply("Обучение ботов выключено (inf_bot_teach 0)");
+		return;
+	}
+
+	if(Camp)
+	{
+		CampCommand(ClientId, pCommand);
 		return;
 	}
 

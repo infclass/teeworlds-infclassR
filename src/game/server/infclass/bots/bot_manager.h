@@ -99,6 +99,15 @@ private:
 		float m_Angle;
 	};
 
+	// what is known about one place to hold out in (camps.cpp)
+	struct SCampSpot
+	{
+		vec2 m_Pos;
+		float m_Held; // defender-seconds
+		float m_Fallen;
+		int m_Mark; // a player's word: 1 good, -1 never
+	};
+
 	struct SBot
 	{
 		bool m_Active;
@@ -301,6 +310,15 @@ private:
 	void Humanize(SBot &Bot);
 	bool AvoidOwnBombs(int ClientId, CIcCharacter *pCharacter, vec2 *pAway);
 	bool Fly(SBot &Bot, CIcCharacter *pCharacter, vec2 Waypoint);
+
+	// places remembered (camps.cpp)
+	SCampSpot *FindCampSpot(vec2 Pos, bool Create);
+	float CampExperience(vec2 Pos) const;
+	void LoadCamps();
+	void SaveCamps() const;
+	void CampCommand(int ClientId, const char *pCommand);
+	void LearnCamp(int Defenders, int Lost, int Zombies);
+	std::vector<SCampSpot> m_vCampSpots;
 
 	// the human team as a whole (team.cpp)
 	void UpdateTeam();

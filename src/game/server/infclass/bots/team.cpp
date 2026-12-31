@@ -3,6 +3,7 @@
 
 #include <base/math.h>
 #include <engine/server.h>
+#include <engine/shared/config.h>
 #include <game/collision.h>
 #include <game/server/gamecontext.h>
 #include <game/server/infclass/entities/ic_character.h>
@@ -41,6 +42,8 @@ bool CBotManager::PickCamp(vec2 TeamCenter, vec2 *pCamp) const
 	}
 
 	std::vector<std::pair<float, vec2>> vSpots;
+	// while training, now and then try somewhere new whatever memory says
+	const bool Explore = g_Config.m_InfBotTrain && random_float() < 0.35f;
 	for(int Try = 0; Try < 3000 && vSpots.size() < 250; Try++)
 	{
 		const int x = random_int(1, pCollision->GetWidth() - 2);
@@ -55,6 +58,7 @@ bool CBotManager::PickCamp(vec2 TeamCenter, vec2 *pCamp) const
 			FromSpawn = minimum(FromSpawn, distance(Spot, Spawn));
 		if(FromSpawn < 500 || NearInfection(Spot, 12)) // never camp at the zombie spawn
 			continue;
+		const float Experience = Explore ? 0.0f : CampExperience(Spot);
 		float FromZombie = 900;
 		for(const vec2 &Zombie : vZombies)
 			FromZombie = minimum(FromZombie, distance(Spot, Zombie));
@@ -68,7 +72,17 @@ bool CBotManager::PickCamp(vec2 TeamCenter, vec2 *pCamp) const
 				Room++;
 		}
 		Score += minimum(Room, 10) * 30.0f;
-		vSpots.emplace_back(Score, Spot);
+		vSpots.emplace_back(Score + Experience, Spot);
+	}
+	for(const SCampSpot &Known : m_vCampSpots)
+	{
+		if(Explore || Known.m_Mark < 0)
+			continue;
+		float FromZombie = 900;
+		for(const vec2 &Zombie : vZombies)
+			FromZombie = minimum(FromZombie, distance(Known.m_Pos, Zombie));
+		// judged like a spot found just now, well away from the spawn
+		vSpots.emplace_back(900.0f + FromZombie - distance(Known.m_Pos, TeamCenter) * 0.4f + CampExperience(Known.m_Pos), Known.m_Pos);
 	}
 	std::sort(vSpots.begin(), vSpots.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
 
@@ -130,11 +144,18 @@ void CBotManager::UpdateTeam()
 		if(!Server()->ClientIsBot(i))
 			pLeader = pCharacter;
 	}
-	const bool Lost = (int)vHumans.size() < m_NumHumans;
+	const int NumLost = maximum(0, m_NumHumans - (int)vHumans.size());
+	const bool Lost = NumLost > 0;
 	m_NumHumans = vHumans.size();
 	if(vHumans.empty())
 		return;
 
+	bool Infection = false;
+	for(int i = 0; i < MAX_CLIENTS && !Infection; i++)
+	{
+		const CIcCharacter *pCharacter = m_pController->GetCharacter(i);
+		Infection = pCharacter && pCharacter->IsAlive() && pCharacter->IsInfected();
+	}
 	int Zombies = 0;
 	int Defenders = 0;
 	for(int i = 0; i < MAX_CLIENTS; i++)
@@ -147,6 +168,8 @@ void CBotManager::UpdateTeam()
 		else
 			Defenders++;
 	}
+	if(Infection)
+		LearnCamp(Defenders, NumLost, Zombies);
 	const bool Overrun = Zombies >= 2 && (Zombies * 3 >= Defenders * 2 || (Lost && Zombies >= Defenders / 2));
 
 	// bots stay with a real player, unless the place he is in is falling

@@ -119,6 +119,7 @@ void CBotManager::OnRoundStart()
 	m_vClimb.clear(); // the map may have changed
 	m_vGoodMoves.clear();
 	m_HasCamp = false;
+	m_NumHumans = 0;
 	m_Boomer = m_Jumper = -1;
 	m_NextCombo = 0;
 	m_NextLaugh = 0;
@@ -137,6 +138,7 @@ void CBotManager::OnRoundStart()
 
 void CBotManager::OnRoundEnd()
 {
+	SaveCamps();
 	std::vector<int> vBots;
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
@@ -173,7 +175,7 @@ void CBotManager::UpdateBotCount()
 	}
 
 	// bots don't play alone on an empty server, but a spectator may watch them
-	const int Wanted = NumReal > 0 ? g_Config.m_InfBots : 0;
+	const int Wanted = NumReal > 0 || g_Config.m_InfBotTrain ? g_Config.m_InfBots : 0;
 
 	// at most one change per tick
 	if(NumBots < Wanted)
