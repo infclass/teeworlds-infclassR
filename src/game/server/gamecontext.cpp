@@ -2149,6 +2149,25 @@ void CGameContext::OnSayNetMessage(const CNetMsg_Cl_Say *pMsg, int ClientId, con
 	if(Length == 0 || (pMsg->m_pMessage[0] != '/' && (g_Config.m_SvSpamprotection && pPlayer->m_LastChat && pPlayer->m_LastChat + Server()->TickSpeed() * ((31 + Length) / 32) > Server()->Tick())))
 		return;
 
+	if(pMsg->m_pMessage[0] == '!')
+	{
+		str_copy(pPlayer->m_aBotCommand, pMsg->m_pMessage + 1);
+		pPlayer->m_BotCommandTick = Server()->Tick();
+	}
+
+	for(const char *pWord : {"pull me", "вытащи", "подтяни"})
+	{
+		if(str_utf8_find_nocase(pMsg->m_pMessage, pWord))
+			pPlayer->m_PullRequestTick = Server()->Tick();
+	}
+
+	// bot boomers come when a zombie asks for it
+	for(const char *pWord : {"launch", "boom me", "подкинь", "взорви"})
+	{
+		if(pMsg->m_pMessage[0] != '/' && str_utf8_find_nocase(pMsg->m_pMessage, pWord))
+			pPlayer->m_LaunchRequestTick = Server()->Tick();
+	}
+
 	if(Team)
 	{
 		if(pPlayer->GetTeam() == TEAM_SPECTATORS)
@@ -2603,6 +2622,7 @@ void CGameContext::OnEmoticonNetMessage(const CNetMsg_Cl_Emoticon *pMsg, int Cli
 		return;
 
 	pPlayer->m_LastEmote = Server()->Tick();
+	pPlayer->m_LastEmoticon = pMsg->m_Emoticon;
 
 	SendEmoticon(ClientId, pMsg->m_Emoticon);
 }

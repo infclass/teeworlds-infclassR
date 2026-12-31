@@ -39,6 +39,11 @@ CIcGameController *CIcPlayer::GameController() const
 	return m_pGameController;
 }
 
+bool CIcPlayer::IsBot() const
+{
+	return CPlayer::Server()->ClientIsBot(m_ClientId);
+}
+
 void CIcPlayer::TryRespawn()
 {
 	SpawnContext Context;

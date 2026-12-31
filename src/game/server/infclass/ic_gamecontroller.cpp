@@ -446,6 +446,9 @@ void CIcGameController::DoPlayerInfection(CIcPlayer *pPlayer, CIcPlayer *pInfect
 			Server()->RoundStatistics()->OnScoreEvent(InfectedByCid, EScoreEvent::INFECTION,
 				pInfectiousPlayer->GetClass(), Server()->ClientName(InfectedByCid), Console());
 			GameServer()->SendScoreSound(InfectedByCid);
+
+			// a zombie appearing in the middle of the team starts an avalanche
+			HoldNewZombie(pPlayer, InfectedByCid);
 		}
 	}
 
@@ -461,6 +464,31 @@ void CIcGameController::DoPlayerInfection(CIcPlayer *pPlayer, CIcPlayer *pInfect
 			Server()->RoundStatistics()->OnScoreEvent(pHook->GetCid(), EScoreEvent::HELP_HOOK_INFECTION, pHook->GetPlayerClass(), Server()->ClientName(pHook->GetCid()), Console());
 			GameServer()->SendScoreSound(pHook->GetCid());
 		}
+	}
+}
+
+void CIcGameController::HoldNewZombie(CIcPlayer *pPlayer, int InfectedByCid)
+{
+	CIcCharacter *pCharacter = pPlayer->GetCharacter();
+	if(!pCharacter || !pCharacter->IsAlive())
+		return; // will respawn anyway
+
+	if(Config()->m_InfNewZombie == 1)
+	{
+		pCharacter->Freeze(Config()->m_InfNewZombieFreeze, InfectedByCid, FREEZEREASON_INFECTION);
+	}
+	else if(Config()->m_InfNewZombie == 2)
+	{
+		SpawnContext Context;
+		if(!TryRespawn(pPlayer, &Context))
+			return;
+
+		GameServer()->CreateDeath(pCharacter->GetPos(), pPlayer->GetCid());
+		pCharacter->ResetHook();
+		pCharacter->ResetVelocity();
+		pCharacter->SetPosition(Context.SpawnPos);
+		pCharacter->GrantSpawnProtection(g_Config.m_InfSpawnProtectionTime / 1000.0f);
+		GameServer()->CreatePlayerSpawn(Context.SpawnPos, GetMaskForPlayerWorldEvent(pPlayer->GetCid()));
 	}
 }
 
@@ -2814,6 +2842,7 @@ void CIcGameController::StartRound()
 	ResetRoundData();
 	SaveRoundRules();
 	OnStartRound();
+	m_Bots.OnRoundStart();
 }
 
 void CIcGameController::ResetRoundData()
@@ -2858,6 +2887,9 @@ void CIcGameController::EndRound(ERoundEndReason Reason)
 			NumHumans, Seconds, m_RoundCount + 1, Config()->m_SvRoundsPerMap, pRoundType);
 		Console()->Print(IConsole::OUTPUT_LEVEL_DEBUG, "game", aBuf);
 	}
+	if(Reason == ERoundEndReason::FINISHED)
+		m_Bots.OnRoundEnd();
+
 	ResetFinalExplosion();
 	IGameController::EndRound();
 
@@ -2973,6 +3005,9 @@ int CIcGameController::GetMinimumInfectedForPlayers(int PlayersNumber) const
 	{
 		NumFirstInfected = InitialPlayersLimit;
 	}
+
+	if(Config()->m_InfBots > 0 && Config()->m_InfBotFirstInfected > 0)
+		NumFirstInfected = minimum(NumFirstInfected, Config()->m_InfBotFirstInfected);
 
 	return NumFirstInfected;
 }
@@ -3453,8 +3488,19 @@ void CIcGameController::Tick()
 		//If the infection started
 		if(IsInfectionStarted())
 		{
+			const bool JustStarted = !m_InfectedStarted;
 			m_InfectedStarted = true;
 			RoundTickAfterInitialInfection();
+
+			if(JustStarted && Config()->m_InfBots > 0 && Config()->m_InfBotShield > 0)
+			{
+				for(int i = 0; i < MAX_CLIENTS; i++)
+				{
+					CIcCharacter *pCharacter = GetCharacter(i);
+					if(pCharacter && pCharacter->IsHuman())
+						pCharacter->GiveArmor(Config()->m_InfBotShield);
+				}
+			}
 		}
 		else
 		{
@@ -3497,6 +3543,8 @@ void CIcGameController::Tick()
 
 	if(NumPlayers)
 		SendHintMessage();
+
+	m_Bots.Tick();
 }
 
 void CIcGameController::RoundTickBeforeInitialInfection()
@@ -3585,6 +3633,8 @@ uint32_t CIcGameController::InfectHumans(uint32_t NumHumansToInfect)
 	}
 
 	const auto Sorter = [](const CIcPlayer *p1, const CIcPlayer *p2) -> bool {
+		if(p1->IsBot() != p2->IsBot())
+			return p1->IsBot();
 		return p1->GetInfectionTimestamp() < p2->GetInfectionTimestamp();
 	};
 
@@ -3989,6 +4039,10 @@ float CIcGameController::GetTimeLimitMinutes() const
 		return m_RoundTimeLimitSeconds.value() / 60.0;
 
 	float BaseTimeLimit = Config()->m_SvTimelimitInSeconds ? Config()->m_SvTimelimitInSeconds / 60.0 : Config()->m_SvTimelimit;
+
+	// maps ask for 4-5 minutes, which is far too long to last against bots
+	if(Config()->m_InfBots > 0 && Config()->m_InfBotRoundMinutes > 0 && BaseTimeLimit > 0)
+		BaseTimeLimit = minimum<float>(BaseTimeLimit, Config()->m_InfBotRoundMinutes);
 
 	switch(GetRoundType())
 	{
@@ -4962,6 +5016,7 @@ void CIcGameController::OnIcCharacterDeath(CIcCharacter *pVictim, DeathContext *
 	dbg_msg("server", "OnCharacterDeath: victim=%d damage_type=%s killer=%d assistant=%d", pVictim->GetCid(), pDamageTypeStr, Killer, Assistant);
 
 	RewardTheKillers(pVictim, *pContext);
+	m_Bots.OnDeath(pVictim->GetCid(), DamageType, Killer);
 
 	int Weapon = DamageTypeToWeapon(DamageType);
 	static const icArray<EDamageType, 4> BadReasonsToDie = {
@@ -5101,6 +5156,10 @@ void CIcGameController::OnIcCharacterDeath(CIcCharacter *pVictim, DeathContext *
 	{
 		RespawnDelay = Server()->TickSpeed() * 0.2f;
 	}
+
+	// the difficulty knob: zombie bots come back later, so the humans get a breather
+	if(m_Warmup <= 0 && pVictim->IsInfected() && Server()->ClientIsBot(pVictim->GetCid()))
+		RespawnDelay = maximum(RespawnDelay, Config()->m_InfBotZombieRespawn * Server()->TickSpeed());
 
 	pVictim->GetPlayer()->m_RespawnTick = Server()->Tick() + RespawnDelay;
 

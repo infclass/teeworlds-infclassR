@@ -85,6 +85,11 @@ public:
 	int m_LastSetSpectatorMode;
 	int m_LastChangeInfo;
 	int m_LastEmote;
+	int m_LastEmoticon = -1; // bots answer to some of them
+	int m_LaunchRequestTick = -1; // asked in chat to be launched by a boomer
+	int m_PullRequestTick = -1; // asked in chat to be pulled up
+	char m_aBotCommand[16] = {}; // "!rec" and the like
+	int m_BotCommandTick = 0;
 	int m_LastKill;
 	int m_aLastCommands[4];
 	int m_LastCommandPos;

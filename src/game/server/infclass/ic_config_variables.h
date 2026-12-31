@@ -18,7 +18,7 @@ MACRO_CONFIG_STR(AboutContactsDiscord, about_contacts_discord, 128, "https://inf
 MACRO_CONFIG_STR(AboutContactsTelegram, about_contacts_telegram, 128, "", CFGFLAG_SERVER, "Telegram URL or ID")
 MACRO_CONFIG_STR(AboutContactsMatrix, about_contacts_matrix, 128, "https://infclass.github.io/matrix", CFGFLAG_SERVER, "Matrix room URL")
 
-MACRO_CONFIG_STR(InfConverterId, inf_converter_id, 16, "v2.1", CFGFLAG_SERVER, "Map converter version id")
+MACRO_CONFIG_STR(InfConverterId, inf_converter_id, 16, "v2.2", CFGFLAG_SERVER, "Map converter version id")
 MACRO_CONFIG_INT(InfConverterForceRegeneration, inf_converter_force_regeneration, 0, 0, 1, CFGFLAG_SERVER, "Always (re)generate client map (regardless of cache)")
 
 MACRO_CONFIG_STR(SvMapsBaseUrl, sv_maps_base_url, 128, "", CFGFLAG_SERVER, "Client maps base URL (HTTPS)")
@@ -37,6 +37,16 @@ MACRO_CONFIG_INT(InfTrainingMode, inf_training_mode, 0, 0, 1, CFGFLAG_SERVER, "E
 MACRO_CONFIG_STR(InfEvent, inf_event, 64, "", CFGFLAG_SERVER, "Special event")
 MACRO_CONFIG_STR(InfDefaultRoundType, inf_default_round_type, 64, "", CFGFLAG_SERVER, "Default round type")
 
+MACRO_CONFIG_INT(InfBotTeach, inf_bot_teach, 1, 0, 1, CFGFLAG_SERVER, "Players may teach bots with !rec and !boom (turn off on a public server)")
+MACRO_CONFIG_INT(InfNewZombie, inf_new_zombie, 2, 0, 2, CFGFLAG_SERVER, "What happens to a human turned into a zombie: 0 nothing, 1 frozen for a moment, 2 sent to the zombie spawn")
+MACRO_CONFIG_INT(InfNewZombieFreeze, inf_new_zombie_freeze, 3, 1, 30, CFGFLAG_SERVER, "Seconds a new zombie stays frozen (inf_new_zombie 1)")
+MACRO_CONFIG_INT(InfBotZombieRespawn, inf_bot_zombie_respawn, 6, 0, 60, CFGFLAG_SERVER, "Seconds a killed zombie bot stays dead, more is easier for the humans (0: as quickly as a player)")
+MACRO_CONFIG_INT(InfBotRoundMinutes, inf_bot_round_minutes, 3, 0, 20, CFGFLAG_SERVER, "With bots on, humans only have to survive this long, whatever the map says (0: the map decides)")
+MACRO_CONFIG_INT(InfBotShield, inf_bot_shield, 0, 0, 10, CFGFLAG_SERVER, "With bots on, armor all humans get when the infection starts; a zombie bot cannot infect through armor (0: off)")
+MACRO_CONFIG_INT(InfBotFirstInfected, inf_bot_first_infected, 3, 0, 16, CFGFLAG_SERVER, "With bots on, at most this many players are infected first (0: the usual number)")
+MACRO_CONFIG_INT(InfBotReflex, inf_bot_reflex, 1, 0, 1, CFGFLAG_SERVER, "Bots chain hooks in the air and swing to speed up (0: off, costs less CPU)")
+MACRO_CONFIG_INT(InfBotTrain, inf_bot_train, 0, 0, 1, CFGFLAG_SERVER, "Bots play on an empty server too and try out new camps, to learn the maps")
+MACRO_CONFIG_INT(InfBots, inf_bots, 0, 0, 16, CFGFLAG_SERVER, "Number of bots (they join only while a real player is playing)")
 MACRO_CONFIG_INT(InfMinPlayers, inf_min_players, 2, 0, 64, CFGFLAG_SERVER, "Minimum number of players to start the round")
 MACRO_CONFIG_INT(InfTeamBalanceSeconds, inf_teambalance_seconds, 10, 0, 1000, CFGFLAG_SERVER, "How many seconds to wait before autobalancing teams")
 MACRO_CONFIG_INT(InfChallenge, inf_challenge, 0, 0, 1, CFGFLAG_SERVER, "Enable challenges")

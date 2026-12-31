@@ -3,6 +3,7 @@
 #ifndef GAME_SERVER_INFCLASS_GAMECONTROLLER_H
 #define GAME_SERVER_INFCLASS_GAMECONTROLLER_H
 
+#include <game/server/infclass/bots/bot_manager.h>
 #include <game/infclass/ic_classes.h>
 #include <game/infclass/weapons.h>
 #include <game/server/gamecontroller.h>
@@ -198,6 +199,7 @@ public:
 	void OnReset() override;
 
 	void DoPlayerInfection(CIcPlayer *pPlayer, CIcPlayer *pInfectiousPlayer, EPlayerClass PreviousClass);
+	void HoldNewZombie(CIcPlayer *pPlayer, int InfectedByCid);
 	void MaybeDropPickup(CIcCharacter *pVictim);
 
 	void OnHeroFlagCollected(int ClientId);
@@ -227,6 +229,7 @@ public:
 	void SetInfectionDelay(int Seconds);
 
 	bool IsSpawnable(vec2 Pos, EZoneTele TeleZoneIndex);
+	const std::vector<vec2> &InfectedSpawns() const { return m_avSpawnPoints[0]; }
 
 	const ClientsArray &GetValidNinjaTargets() const { return m_NinjaTargets; }
 
@@ -364,6 +367,10 @@ protected:
 	void CancelTheRound(ROUND_CANCELATION_REASON Reason);
 	void AnnounceTheWinner(int NumHumans);
 	void BroadcastInfectionComing(int InfectionTick);
+
+
+private:
+	CBotManager m_Bots{this};
 
 private:
 	void UpdateNinjaTargets();
