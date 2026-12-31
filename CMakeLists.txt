@@ -874,6 +874,7 @@ set_glob(GAME_SERVER GLOB_RECURSE src/game/server
   infclass/bots/humans.cpp
   infclass/bots/navigation.cpp
   infclass/bots/planner.cpp
+  infclass/bots/reflex.cpp
   infclass/bots/reactions.cpp
   infclass/bots/teach.cpp
   infclass/bots/teamplay.cpp

@@ -586,6 +586,13 @@ bool CBotManager::Navigate(SBot &Bot, CIcCharacter *pCharacter, vec2 Goal, bool 
 		return Input.m_Hook;
 	}
 
+	// the planner is busy with a move it has thought out: let it finish
+	if(!Direct && !Bot.m_MoveStart && Reflex(Bot, pCharacter))
+	{
+		Bot.m_Climbing = true;
+		return Input.m_Hook;
+	}
+
 	Bot.m_Climbing = !Direct && Climb(Bot, pCharacter);
 	if(Bot.m_Climbing)
 	{

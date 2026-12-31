@@ -44,6 +44,7 @@ MACRO_CONFIG_INT(InfBotZombieRespawn, inf_bot_zombie_respawn, 6, 0, 60, CFGFLAG_
 MACRO_CONFIG_INT(InfBotRoundMinutes, inf_bot_round_minutes, 3, 0, 20, CFGFLAG_SERVER, "With bots on, humans only have to survive this long, whatever the map says (0: the map decides)")
 MACRO_CONFIG_INT(InfBotShield, inf_bot_shield, 0, 0, 10, CFGFLAG_SERVER, "With bots on, armor all humans get when the infection starts; a zombie bot cannot infect through armor (0: off)")
 MACRO_CONFIG_INT(InfBotFirstInfected, inf_bot_first_infected, 3, 0, 16, CFGFLAG_SERVER, "With bots on, at most this many players are infected first (0: the usual number)")
+MACRO_CONFIG_INT(InfBotReflex, inf_bot_reflex, 1, 0, 1, CFGFLAG_SERVER, "Bots chain hooks in the air and swing to speed up (0: off, costs less CPU)")
 MACRO_CONFIG_INT(InfBots, inf_bots, 0, 0, 16, CFGFLAG_SERVER, "Number of bots (they join only while a real player is playing)")
 MACRO_CONFIG_INT(InfMinPlayers, inf_min_players, 2, 0, 64, CFGFLAG_SERVER, "Minimum number of players to start the round")
 MACRO_CONFIG_INT(InfTeamBalanceSeconds, inf_teambalance_seconds, 10, 0, 1000, CFGFLAG_SERVER, "How many seconds to wait before autobalancing teams")

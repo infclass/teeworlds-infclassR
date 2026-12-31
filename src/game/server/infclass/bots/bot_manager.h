@@ -89,6 +89,16 @@ private:
 		int m_NumSaved = 0;
 	};
 
+	// one short action of the hook reflexes
+	struct SAct
+	{
+		int m_Direction;
+		bool m_Jump;
+		int m_HookStart; // ticks after the start
+		int m_HookEnd;
+		float m_Angle;
+	};
+
 	struct SBot
 	{
 		bool m_Active;
@@ -158,6 +168,11 @@ private:
 		bool m_Found;
 		int m_PathFrom;
 		int m_NextClimb;
+
+		// hook reflexes
+		SAct m_Act;
+		int m_ActStart;
+		int m_ActUntil;
 
 		// repeating a recorded run
 		int m_Route; // index + 1, 0: none
@@ -274,6 +289,11 @@ private:
 	float PathScore(const std::vector<int> &Path, int From, vec2 Pos) const;
 	float TryMove(const SBot &Bot, CIcCharacter *pCharacter, const SMove &Move) const;
 	bool Climb(SBot &Bot, CIcCharacter *pCharacter);
+
+	// hook reflexes (reflex.cpp)
+	float TryAct(const SBot &Bot, CIcCharacter *pCharacter, const SAct &Act) const;
+	static void ApplyAct(const SAct &Act, int Step, CNetObj_PlayerInput &Input);
+	bool Reflex(SBot &Bot, CIcCharacter *pCharacter);
 	float TestMove(SBot &Bot, CIcCharacter *pCharacter, const SMove &Move);
 
 	// hands (bot_manager.cpp)
