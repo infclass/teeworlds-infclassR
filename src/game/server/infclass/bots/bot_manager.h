@@ -168,6 +168,12 @@ private:
 		// wandering while nothing happens
 		vec2 m_Roam;
 		int m_NextRoam;
+		// a camp that can't be reached is given up on for a while
+		vec2 m_CampTried;
+		float m_CampBest;
+		int m_CampBestTick;
+		int m_CampGiveUp;
+		int m_CampLast; // when it was last on the way there
 
 		// navigation
 		std::vector<int> m_Path; // tile indices from the bot to its target
@@ -238,6 +244,8 @@ private:
 	CIcCharacter *PickTarget(int ClientId, vec2 From) const;
 	bool EscapeSpot(vec2 From, vec2 *pSpot) const;
 	bool Swarmed(int ClientId, vec2 Pos) const;
+	bool NearInfection(vec2 Pos, int Tiles) const;
+	bool CampReachable(SBot &Bot, vec2 Pos);
 	bool Risky(int ClientId, CIcCharacter *pCharacter, vec2 Goal) const;
 	bool FindHoldPoint(vec2 Pos, vec2 Puller, vec2 *pAnchor) const;
 	bool HeroErrand(int ClientId, CIcCharacter *pCharacter, vec2 *pGoal, bool *pPlacing);

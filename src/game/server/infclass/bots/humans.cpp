@@ -273,7 +273,7 @@ bool CBotManager::EscapeSpot(vec2 From, vec2 *pSpot) const
 			Friends += distance(Spot, Friend) < 300;
 			Heap = Heap || distance(Spot, Friend) < 100;
 		}
-		Score += minimum(Friends, 3) * 90.0f - (Boomer && Heap ? 200.0f : 0.0f);
+		Score += minimum(Friends, 3) * 120.0f - (Friends ? 0.0f : 150.0f) - (Boomer && Heap ? 200.0f : 0.0f);
 		vSpots.emplace_back(Score, Spot);
 	}
 	std::sort(vSpots.begin(), vSpots.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
@@ -287,6 +287,9 @@ bool CBotManager::EscapeSpot(vec2 From, vec2 *pSpot) const
 		if(Path.empty() || (int)Path.size() > Steps * 2)
 			continue;
 		float Score = vSpots[i].first - Path.size() * 6.0f - Climbs(Path) * 40.0f;
+		// every step upwards is a chance to fumble the jump with them behind
+		for(size_t Node = 1; Node < Path.size(); Node++)
+			Score -= Path[Node] / Width < Path[Node - 1] / Width ? 25.0f : 0.0f;
 		// the way there must not lead past a zombie
 		for(const vec2 &Zombie : vZombies)
 		{
@@ -327,6 +330,52 @@ bool CBotManager::Swarmed(int ClientId, vec2 Pos) const
 			Zombies++;
 	}
 	return Zombies >= 2 && Zombies >= Friends;
+}
+
+// the zombies' own ground, where their tiles infect by touch
+bool CBotManager::NearInfection(vec2 Pos, int Tiles) const
+{
+	for(int y = -Tiles; y <= Tiles; y += 2)
+	{
+		for(int x = -Tiles; x <= Tiles; x += 2)
+		{
+			if(m_pController->GetDamageZoneValueAt(Pos + vec2(x, y) * 32.0f) == ZONE_DAMAGE_INFECTION)
+				return true;
+		}
+	}
+	return false;
+}
+
+// false while the camp is being given up on: trying and trying and not getting there
+bool CBotManager::CampReachable(SBot &Bot, vec2 Pos)
+{
+	const int Now = Server()->Tick();
+	const int TickSpeed = Server()->TickSpeed();
+	const float Away = distance(Pos, m_Camp);
+	if(distance(Bot.m_CampTried, m_Camp) > 200)
+	{
+		Bot.m_CampGiveUp = 0;
+		Bot.m_CampBestTick = 0;
+	}
+	if(Now < Bot.m_CampGiveUp)
+		return false;
+	const bool Fresh = Now > Bot.m_CampLast + TickSpeed; // was busy with something else
+	Bot.m_CampLast = Now;
+	// a fresh try, or getting closer
+	if(!Bot.m_CampBestTick || Fresh || Away < Bot.m_CampBest - 64)
+	{
+		Bot.m_CampTried = m_Camp;
+		Bot.m_CampBest = Away;
+		Bot.m_CampBestTick = Now;
+	}
+	else if(Now > Bot.m_CampBestTick + TickSpeed * 6)
+	{
+		MarkStuck(Pos, Bot.m_Path);
+		Bot.m_CampGiveUp = Now + TickSpeed * 12;
+		Bot.m_CampBestTick = 0;
+		return false;
+	}
+	return true;
 }
 
 // walking there means walking at the zombies, or out in front of our own mines
@@ -509,7 +558,8 @@ bool CBotManager::PlaceTrap(int ClientId, CIcCharacter *pCharacter, CIcCharacter
 	return true;
 }
 
-// nobody just stands around: walk about near the team, spread out, look around
+// holding the place: a few steps along the floor now and then, eyes on where
+// trouble comes from; jumps and hooks only to get back to the team
 void CBotManager::Roam(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pFriend)
 {
 	SBot &Bot = m_aBots[ClientId];
@@ -518,61 +568,81 @@ void CBotManager::Roam(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pFr
 	const vec2 Pos = pCharacter->GetPos();
 	CCollision *pCollision = GameServer()->Collision();
 
+	// whoever has built a wall stays behind it
+	vec2 Center = m_HasCamp ? m_Camp : pFriend ? pFriend->GetPos() : Pos;
+	float Range = 300;
+	CGameWorld *pWorld = pCharacter->GameWorld();
+	if(CEngineerWall *pWall = FindOwn<CEngineerWall>(pWorld, ClientId))
+	{
+		if(distance(pWall->GetPos(), Center) < 450)
+			Center = pWall->GetPos(), Range = 130;
+	}
+	else if(CLooperWall *pLooperWall = FindOwn<CLooperWall>(pWorld, ClientId))
+	{
+		if(distance(pLooperWall->GetPos(), Center) < 450)
+			Center = pLooperWall->GetPos(), Range = 130;
+	}
+
 	if(Now >= Bot.m_NextRoam)
 	{
-		// whoever has built a wall stays behind it
-		vec2 Center = m_HasCamp ? m_Camp : pFriend ? pFriend->GetPos() : Pos;
-		float Range = 300;
-		CGameWorld *pWorld = pCharacter->GameWorld();
-		if(CEngineerWall *pWall = FindOwn<CEngineerWall>(pWorld, ClientId))
-		{
-			if(distance(pWall->GetPos(), Center) < 450)
-				Center = pWall->GetPos(), Range = 130;
-		}
-		else if(CLooperWall *pLooperWall = FindOwn<CLooperWall>(pWorld, ClientId))
-		{
-			if(distance(pLooperWall->GetPos(), Center) < 450)
-				Center = pLooperWall->GetPos(), Range = 130;
-		}
-
 		Bot.m_Roam = Pos;
-		for(int Try = 0; Try < 8; Try++)
+		const int x = (int)(Pos.x / 32);
+		const int y = (int)(Pos.y / 32);
+		for(int Try = 0; Try < 8 && pCharacter->IsGrounded(); Try++)
 		{
-			vec2 Spot = Center + vec2((random_float() * 2 - 1) * Range, (random_float() - 0.7f) * 160);
-			vec2 Ground;
-			if(pCollision->CheckPoint(Spot) || !pCollision->IntersectLine(Spot, Spot + vec2(0, 300), nullptr, &Ground))
+			const int Side = random_float() < 0.5f ? -1 : 1;
+			const int Steps = 1 + (int)(random_float() * 4);
+			// only as far as the floor goes on
+			int Step = 0;
+			while(Step < Steps && IsFree(x + Side * (Step + 1), y) && pCollision->CheckPoint(vec2((x + Side * (Step + 1)) * 32.0f + 16, y * 32.0f + 48)))
+				Step++;
+			if(!Step)
 				continue;
-			Spot = Ground - vec2(0, 18);
-			if(distance(Spot, Pos) < 90 || !IsFree((int)(Spot.x / 32), (int)(Spot.y / 32)))
+			const vec2 Spot((x + Side * Step) * 32.0f + 16, Pos.y);
+			if(distance(Spot, Center) > maximum(Range, distance(Pos, Center)) || NearInfection(Spot, 4) || Risky(ClientId, pCharacter, Spot))
 				continue;
 			// not on top of each other: one boomer would take the whole team
 			bool Crowded = false;
 			for(int i = 0; i < MAX_CLIENTS && !Crowded; i++)
 			{
 				const CIcCharacter *pOther = i != ClientId ? m_pController->GetCharacter(i) : nullptr;
-				Crowded = pOther && pOther->IsAlive() && !pOther->IsInfected() && distance(pOther->GetPos(), Spot) < 100;
+				Crowded = pOther && pOther->IsAlive() && !pOther->IsInfected() && distance(pOther->GetPos(), Spot) < 70;
 			}
 			if(Crowded && Try < 6)
-				continue;
-			if(Risky(ClientId, pCharacter, Spot))
 				continue;
 			Bot.m_Roam = Spot;
 			break;
 		}
 		Bot.m_NextRoam = Now + TickSpeed * 2 + (int)(random_float() * TickSpeed * 4);
-		Bot.m_AimError = direction(random_float() * 2 * pi) * 100.0f;
+
+		// watch the nearest zombie, through walls if need be, else the way they come
+		vec2 Watch = direction(random_float() * 2 * pi) * 100.0f;
+		if(const CIcCharacter *pZombie = FindClosest(ClientId, Pos, true, false))
+			Watch = normalize(pZombie->GetPos() - Pos) * 100.0f + vec2(random_float() - 0.5f, random_float() - 0.5f) * 60.0f;
+		Bot.m_AimError = Watch;
 	}
 
-	if(distance(Pos, Bot.m_Roam) > 40)
+	if(absolute(Bot.m_Roam.x - Pos.x) > 12 && absolute(Bot.m_Roam.y - Pos.y) < 40)
 	{
-		Navigate(Bot, pCharacter, Bot.m_Roam, false);
-		if(Bot.m_Climbing || Bot.m_Input.m_Hook)
-			return;
+		Idle(Bot);
+		Bot.m_Input.m_Direction = Bot.m_Roam.x > Pos.x ? 1 : -1;
 	}
 	else
 	{
 		Idle(Bot);
-		Bot.m_Input.m_Jump = !Bot.m_Input.m_Jump && random_float() < 0.01f; // a bored hop
+		for(int i = 0; i < ClientId && pCharacter->IsGrounded(); i++)
+		{
+			const CIcCharacter *pOther = m_pController->GetCharacter(i);
+			if(!pOther || !pOther->IsAlive() || pOther->IsInfected() || distance(pOther->GetPos(), Pos) > 50)
+				continue;
+			int Side = pOther->GetPos().x > Pos.x ? -1 : 1;
+			if(!pCollision->CheckPoint(Pos + vec2(Side * 40.0f, 32)) || pCollision->CheckPoint(Pos + vec2(Side * 30.0f, 0)))
+				Side = -Side;
+			if(pCollision->CheckPoint(Pos + vec2(Side * 40.0f, 32)))
+				Bot.m_Input.m_Direction = Side;
+			Bot.m_NextRoam = Now; // and stay where that leads
+			break;
+		}
 	}
 	Bot.m_Input.m_TargetX = round_to_int(Bot.m_AimError.x);
 	Bot.m_Input.m_TargetY = round_to_int(Bot.m_AimError.y * 0.5f);
@@ -1012,7 +1082,8 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 	const CIcCharacter *pNear = FindClosest(ClientId, Pos, false, false);
 	const bool LoneNinja = Ninja && (!pNear || distance(Pos, pNear->GetPos()) > 400);
 	const bool Crowd = Swarmed(ClientId, Pos);
-	const bool Close = Crowd || (Visible && Distance < 260) || (Boomer && AimDistance < 420) || (LoneNinja && Visible && Distance < 500);
+	const bool Rushing = Visible && Distance < 460 && !pZombie->IsFrozen() && dot(pZombie->Velocity(), (Pos - pZombie->GetPos()) / maximum(Distance, 1.0f)) > 6;
+	const bool Close = Crowd || Rushing || (Visible && Distance < 330) || (Boomer && AimDistance < 420) || (LoneNinja && Visible && Distance < 500);
 	// it takes a moment to notice an enemy
 	const bool Sight = InSight && AimDistance < 700;
 	// somebody who ducked behind a corner for a second is not a surprise again
@@ -1101,7 +1172,7 @@ void CBotManager::PlayHuman(int ClientId, CIcCharacter *pCharacter)
 		Bot.m_NoClimb = Bot.m_NoClimb && Distance < 250;
 		Hooking = Navigate(Bot, pCharacter, pBuddy->GetPos(), false);
 	}
-	else if(m_HasCamp && distance(Pos, m_Camp) > 280 && !Risky(ClientId, pCharacter, m_Camp))
+	else if(m_HasCamp && distance(Pos, m_Camp) > 280 && !Risky(ClientId, pCharacter, m_Camp) && CampReachable(Bot, Pos))
 	{
 		// to the team; no time to plan jumps with a zombie on the heels
 		Bot.m_NoClimb = Bot.m_NoClimb && Distance < 250;

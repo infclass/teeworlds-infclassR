@@ -53,15 +53,21 @@ bool CBotManager::PickCamp(vec2 TeamCenter, vec2 *pCamp) const
 		float FromSpawn = 1400;
 		for(const vec2 &Spawn : m_pController->InfectedSpawns())
 			FromSpawn = minimum(FromSpawn, distance(Spot, Spawn));
-		if(FromSpawn < 500) // never camp at the zombie spawn
+		if(FromSpawn < 500 || NearInfection(Spot, 12)) // never camp at the zombie spawn
 			continue;
 		float FromZombie = 900;
 		for(const vec2 &Zombie : vZombies)
 			FromZombie = minimum(FromZombie, distance(Spot, Zombie));
 
 		float Score = FromSpawn + FromZombie - distance(Spot, TeamCenter) * 0.4f;
-		if(IsNarrow(Spot))
-			Score += 250; // easier to hold
+		// floor to back off along: a hole with one way in is a trap
+		int Room = 0;
+		for(int Side = -1; Side <= 1; Side += 2)
+		{
+			for(int Step = 1; Step <= 8 && IsFree(x + Side * Step, y) && pCollision->CheckPoint(Spot + vec2(Side * Step * 32.0f, 32)); Step++)
+				Room++;
+		}
+		Score += minimum(Room, 10) * 30.0f;
 		vSpots.emplace_back(Score, Spot);
 	}
 	std::sort(vSpots.begin(), vSpots.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
@@ -75,7 +81,7 @@ bool CBotManager::PickCamp(vec2 TeamCenter, vec2 *pCamp) const
 		FindPath(TeamCenter, vSpots[i].second, Path);
 		if(Path.empty())
 			continue;
-		float Score = vSpots[i].first - Path.size() * 8.0f - Climbs(Path) * 40.0f;
+		float Score = vSpots[i].first - Path.size() * 8.0f - Climbs(Path) * 40.0f - (Climbs(Path) > 3 ? 1500.0f : 0.0f);
 
 		// a camp zombies can't get to is no game: the way from their spawn has to be a walk, not alpinism
 		if(!m_pController->InfectedSpawns().empty())
@@ -145,7 +151,7 @@ void CBotManager::UpdateTeam()
 
 	// bots stay with a real player, unless the place he is in is falling
 	const bool Retreating = m_RetreatTick && Now < m_RetreatTick + TickSpeed * 12;
-	if(pLeader && !Overrun && !Retreating)
+	if(pLeader && !Overrun && !Retreating && !NearInfection(pLeader->GetPos(), 12))
 	{
 		m_Camp = pLeader->GetPos();
 		m_HasCamp = true;
