@@ -84,6 +84,20 @@ bool CBotManager::PickCamp(vec2 TeamCenter, vec2 *pCamp) const
 		// judged like a spot found just now, well away from the spawn
 		vSpots.emplace_back(900.0f + FromZombie - distance(Known.m_Pos, TeamCenter) * 0.4f + CampExperience(Known.m_Pos), Known.m_Pos);
 	}
+	// the player's marks, when a map has any, are the only places to camp
+	if(std::any_of(m_vCampSpots.begin(), m_vCampSpots.end(), [](const SCampSpot &Spot) { return Spot.m_Mark > 0; }))
+	{
+		vSpots.clear();
+		for(const SCampSpot &Known : m_vCampSpots)
+		{
+			if(Known.m_Mark <= 0)
+				continue;
+			float FromZombie = 900;
+			for(const vec2 &Zombie : vZombies)
+				FromZombie = minimum(FromZombie, distance(Known.m_Pos, Zombie));
+			vSpots.emplace_back(900.0f + FromZombie - distance(Known.m_Pos, TeamCenter) * 0.4f + CampExperience(Known.m_Pos), Known.m_Pos);
+		}
+	}
 	std::sort(vSpots.begin(), vSpots.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
 
 	// the best one we can walk to without going through the zombies

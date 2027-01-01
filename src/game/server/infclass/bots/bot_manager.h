@@ -198,6 +198,8 @@ private:
 		int m_CampBestTick;
 		int m_CampGiveUp;
 		int m_CampLast; // when it was last on the way there
+		int m_PrepareSince; // on the way to set up a defence since
+		int m_PrepareAfter;
 
 		// navigation
 		std::vector<int> m_Path; // tile indices from the bot to its target
@@ -277,7 +279,7 @@ private:
 	bool RocketJump(SBot &Bot, CIcCharacter *pCharacter, vec2 Waypoint);
 	bool HumanGoal(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pZombie, vec2 *pGoal);
 	bool UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pZombie, CIcCharacter *pIncoming);
-	bool PlaceTrap(int ClientId, CIcCharacter *pCharacter, CIcCharacter *pIncoming);
+	bool PlaceTrap(int ClientId, CIcCharacter *pCharacter, vec2 From, bool Early);
 	bool IsNarrow(vec2 Pos) const;
 	bool BuildWall(int ClientId, CIcCharacter *pCharacter, float Distance);
 	bool FindWall(int ClientId, CIcCharacter *pCharacter, vec2 *pPos) const;
@@ -320,6 +322,9 @@ private:
 	void LearnCamp(int Defenders, int Lost, int Zombies);
 	std::vector<SCampSpot> m_vCampSpots;
 	vec2 m_CallPos; // where a player wants the team, for a while
+	// defences put up before anybody comes (humans.cpp)
+	bool Prepare(int ClientId, CIcCharacter *pCharacter, vec2 *pGoal, bool *pPlacing);
+	bool FindGuardSpot(int ClientId, vec2 *pSpot, vec2 *pFrom) const;
 	int m_CallUntil = 0;
 
 	// the human team as a whole (team.cpp)
