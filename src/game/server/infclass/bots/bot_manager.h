@@ -319,6 +319,8 @@ private:
 	void CampCommand(int ClientId, const char *pCommand);
 	void LearnCamp(int Defenders, int Lost, int Zombies);
 	std::vector<SCampSpot> m_vCampSpots;
+	vec2 m_CallPos; // where a player wants the team, for a while
+	int m_CallUntil = 0;
 
 	// the human team as a whole (team.cpp)
 	void UpdateTeam();

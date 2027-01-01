@@ -134,15 +134,12 @@ void CBotManager::UpdateTeam()
 	const int TickSpeed = Server()->TickSpeed();
 
 	std::vector<CIcCharacter *> vHumans;
-	CIcCharacter *pLeader = nullptr; // a real player
 	for(int i = 0; i < MAX_CLIENTS; i++)
 	{
 		CIcCharacter *pCharacter = m_pController->GetCharacter(i);
 		if(!pCharacter || !pCharacter->IsAlive() || pCharacter->IsInfected())
 			continue;
 		vHumans.push_back(pCharacter);
-		if(!Server()->ClientIsBot(i))
-			pLeader = pCharacter;
 	}
 	const int NumLost = maximum(0, m_NumHumans - (int)vHumans.size());
 	const bool Lost = NumLost > 0;
@@ -172,11 +169,11 @@ void CBotManager::UpdateTeam()
 		LearnCamp(Defenders, NumLost, Zombies);
 	const bool Overrun = Zombies >= 2 && (Zombies * 3 >= Defenders * 2 || (Lost && Zombies >= Defenders / 2));
 
-	// bots stay with a real player, unless the place he is in is falling
+	// a player has called them over with !here, and the place is not falling
 	const bool Retreating = m_RetreatTick && Now < m_RetreatTick + TickSpeed * 12;
-	if(pLeader && !Overrun && !Retreating && !NearInfection(pLeader->GetPos(), 12))
+	if(Now < m_CallUntil && !Overrun && !Retreating)
 	{
-		m_Camp = pLeader->GetPos();
+		m_Camp = m_CallPos;
 		m_HasCamp = true;
 		return;
 	}

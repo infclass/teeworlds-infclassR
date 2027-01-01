@@ -148,6 +148,21 @@ void CBotManager::Command(int ClientId, const char *pCommand)
 	const bool Ours = str_comp_nocase(pCommand, "rec") == 0 || str_comp_nocase(pCommand, "boom") == 0 ||
 			  str_comp_nocase(pCommand, "unboom") == 0 || str_comp_nocase(pCommand, "forget") == 0;
 	const bool Camp = str_comp_nocase(pCommand, "camp") == 0 || str_comp_nocase(pCommand, "nocamp") == 0 || str_comp_nocase(pCommand, "uncamp") == 0;
+	// not teaching but playing: humans only, or zombies could lure the team
+	if(str_comp_nocase(pCommand, "here") == 0)
+	{
+		if(pCharacter && pCharacter->IsAlive() && pCharacter->IsHuman())
+		{
+			m_CallPos = pCharacter->GetPos();
+			m_CallUntil = Server()->Tick() + Server()->TickSpeed() * 45;
+			m_HasCamp = true;
+			m_Camp = m_CallPos;
+			Reply("Боты идут к тебе на 45 секунд");
+		}
+		else
+			Reply("!here работает, только пока ты живой человек");
+		return;
+	}
 	if(!Ours && !Camp)
 		return;
 	if(!g_Config.m_InfBotTeach)

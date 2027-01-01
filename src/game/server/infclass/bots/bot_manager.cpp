@@ -120,6 +120,7 @@ void CBotManager::OnRoundStart()
 	m_vGoodMoves.clear();
 	m_HasCamp = false;
 	m_NumHumans = 0;
+	m_CallUntil = 0;
 	m_Boomer = m_Jumper = -1;
 	m_NextCombo = 0;
 	m_NextLaugh = 0;
