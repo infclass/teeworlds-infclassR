@@ -13,6 +13,8 @@
 // for messages a player has to read to play along
 #define TELL(Cid, Lines) Say(Cid, Lines, (int)std::size(Lines), 1.0f, true)
 
+enum class EPlayerClass;
+
 class CIcGameController;
 class CIcPlayer;
 class CIcCharacter;
@@ -286,9 +288,14 @@ private:
 	bool FindWall(int ClientId, CIcCharacter *pCharacter, vec2 *pPos) const;
 	bool WallErrand(int ClientId, CIcCharacter *pCharacter, vec2 *pGoal, bool *pPlacing);
 	CIcCharacter *FindPatient(int ClientId, vec2 From) const;
+	int ZombiesAround(vec2 Pos, float Radius) const;
+	bool Ricochet(vec2 From, vec2 Target, vec2 *pAim) const;
 
 	// zombie classes (zombies.cpp)
 	CIcCharacter *FindFight(vec2 From) const;
+	CIcCharacter *FindPrey(vec2 From, EPlayerClass Hunter) const;
+	CIcCharacter *FindCrowd(vec2 From) const;
+	bool HideSpot(vec2 From, vec2 Victim, vec2 *pSpot) const;
 	CIcCharacter *FindFrozenFriend(int ClientId, vec2 From) const;
 	bool ShouldExplode(int ClientId, vec2 Pos) const;
 	bool BlastSpot(vec2 From, vec2 Victim, vec2 *pSpot) const;
@@ -344,7 +351,7 @@ private:
 	vec2 m_CallPos; // where a player wants the team, for a while
 	// defences put up before anybody comes (humans.cpp)
 	bool Prepare(int ClientId, CIcCharacter *pCharacter, vec2 *pGoal, bool *pPlacing);
-	bool FindGuardSpot(int ClientId, vec2 *pSpot, vec2 *pFrom) const;
+	bool FindGuardSpot(int ClientId, vec2 *pSpot, vec2 *pFrom, int Layer = 0) const;
 	int m_CallUntil = 0;
 
 	// the human team as a whole (team.cpp)

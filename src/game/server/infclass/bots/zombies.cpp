@@ -38,6 +38,93 @@ CIcCharacter *CBotManager::FindFight(vec2 From) const
 	return pBest;
 }
 
+// the one standing apart: easy to drag away or bite
+CIcCharacter *CBotManager::FindPrey(vec2 From, EPlayerClass Hunter) const
+{
+	CIcCharacter *pBest = nullptr;
+	float BestScore = 0;
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		CIcCharacter *pHuman = m_pController->GetCharacter(i);
+		if(!pHuman || !pHuman->IsAlive() || pHuman->IsInfected())
+			continue;
+		float Score = distance(From, pHuman->GetPos());
+		for(int j = 0; j < MAX_CLIENTS; j++)
+		{
+			const CIcCharacter *pOther = m_pController->GetCharacter(j);
+			if(j != i && pOther && pOther->IsAlive() && !pOther->IsInfected() && distance(pOther->GetPos(), pHuman->GetPos()) < 250)
+				Score += 200;
+		}
+		// bats go for the snipers
+		if(Hunter == EPlayerClass::Bat && pHuman->GetPlayerClass() == EPlayerClass::Sniper)
+			Score -= 300;
+		if(!pBest || Score < BestScore)
+		{
+			pBest = pHuman;
+			BestScore = Score;
+		}
+	}
+	return pBest;
+}
+
+// the middle of the biggest bunch of humans, if there is a bunch at all
+CIcCharacter *CBotManager::FindCrowd(vec2 From) const
+{
+	CIcCharacter *pBest = nullptr;
+	float BestScore = 0;
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		CIcCharacter *pHuman = m_pController->GetCharacter(i);
+		if(!pHuman || !pHuman->IsAlive() || pHuman->IsInfected())
+			continue;
+		int Friends = 0;
+		for(int j = 0; j < MAX_CLIENTS; j++)
+		{
+			const CIcCharacter *pOther = m_pController->GetCharacter(j);
+			Friends += j != i && pOther && pOther->IsAlive() && !pOther->IsInfected() && distance(pOther->GetPos(), pHuman->GetPos()) < 150;
+		}
+		const float Score = Friends * 400.0f - distance(From, pHuman->GetPos());
+		if(Friends && (!pBest || Score > BestScore))
+		{
+			pBest = pHuman;
+			BestScore = Score;
+		}
+	}
+	return pBest;
+}
+
+// somewhere close to the fight that no human can see
+bool CBotManager::HideSpot(vec2 From, vec2 Victim, vec2 *pSpot) const
+{
+	CCollision *pCollision = GameServer()->Collision();
+	bool Found = false;
+	float Best = 0;
+	for(int Try = 0; Try < 60; Try++)
+	{
+		const vec2 Random = Victim + direction(random_float() * 2 * pi) * (250.0f + random_float() * 350.0f);
+		const int x = (int)(Random.x / 32);
+		const int y = (int)(Random.y / 32);
+		const vec2 Spot(x * 32.0f + 16, y * 32.0f + 14);
+		if(!IsFree(x, y) || !pCollision->CheckPoint(Spot + vec2(0, 32)))
+			continue;
+		bool Seen = false;
+		for(int i = 0; i < MAX_CLIENTS && !Seen; i++)
+		{
+			const CIcCharacter *pHuman = m_pController->GetCharacter(i);
+			Seen = pHuman && pHuman->IsAlive() && !pHuman->IsInfected() && distance(Spot, pHuman->GetPos()) < 700 &&
+			       (distance(Spot, pHuman->GetPos()) < 200 || !pCollision->IntersectLine(Spot, pHuman->GetPos()));
+		}
+		const float Score = distance(From, Spot);
+		if(!Seen && (!Found || Score < Best))
+		{
+			Found = true;
+			Best = Score;
+			*pSpot = Spot;
+		}
+	}
+	return Found;
+}
+
 // a frozen teammate (usually an undead) that can be thawed with the hammer
 CIcCharacter *CBotManager::FindFrozenFriend(int ClientId, vec2 From) const
 {
@@ -68,8 +155,10 @@ bool CBotManager::ShouldExplode(int ClientId, vec2 Pos) const
 		NumAround += Distance < 250;
 		Behind |= Distance < 100 && GameServer()->Collision()->IntersectLine(Pos, pCharacter->GetPos());
 	}
-	// two at once, or a loner; an angry boomer doesn't wait
-	return Behind || NumClose >= 2 || (NumClose == 1 && (NumAround == 1 || m_aBots[ClientId].m_Mood == EMood::Rage));
+	// two at once, or a loner if there is no crowd to wait for; an angry or dying boomer doesn't wait
+	const CIcCharacter *pSelf = m_pController->GetCharacter(ClientId);
+	const bool Hurry = m_aBots[ClientId].m_Mood == EMood::Rage || (pSelf && pSelf->GetHealth() + pSelf->GetArmor() < 6);
+	return Behind || NumClose >= 2 || (NumClose == 1 && (Hurry || (NumAround == 1 && !FindCrowd(Pos))));
 }
 
 // a place on this side of a wall from which the explosion still reaches the victim
@@ -109,7 +198,15 @@ void CBotManager::PlayZombie(int ClientId, CIcCharacter *pCharacter)
 	const vec2 Pos = pCharacter->GetPos();
 	const EPlayerClass Class = pCharacter->GetPlayerClass();
 	CNetObj_PlayerInput &Input = Bot.m_Input;
-	CIcCharacter *pTarget = Class == EPlayerClass::Ghoul ? FindFight(Pos) : FindClosest(ClientId, Pos, false, false);
+	CIcCharacter *pTarget = nullptr;
+	if(Class == EPlayerClass::Ghoul)
+		pTarget = FindFight(Pos);
+	else if(Class == EPlayerClass::Boomer)
+		pTarget = FindCrowd(Pos);
+	else if(Class == EPlayerClass::Smoker || Class == EPlayerClass::Bat || Class == EPlayerClass::Ghost)
+		pTarget = FindPrey(Pos, Class);
+	if(!pTarget)
+		pTarget = FindClosest(ClientId, Pos, false, false);
 	if(!pTarget)
 	{
 		Idle(Bot);
@@ -144,21 +241,32 @@ void CBotManager::PlayZombie(int ClientId, CIcCharacter *pCharacter)
 	// where to go
 	vec2 Goal = pTarget->GetPos();
 	bool Direct = Visible && Distance < 250;
-	CIcCharacter *pFrozen = Class != EPlayerClass::Boomer && Distance > 120 ? FindFrozenFriend(ClientId, Pos) : nullptr;
+	CIcCharacter *pFrozen = Class != EPlayerClass::Boomer && Class != EPlayerClass::Witch && Distance > 120 ? FindFrozenFriend(ClientId, Pos) : nullptr;
 	if(pFrozen)
 	{
 		Goal = pFrozen->GetPos();
 		Direct = false;
 	}
-	else if(Class == EPlayerClass::Witch && Visible && Distance < 450)
+	else if(Class == EPlayerClass::Witch && Distance < 800)
 	{
-		// the others spawn next to the witch, it has to stay alive
-		Goal = Distance < 300 ? Pos - vec2(Delta.x > 0 ? 250.0f : -250.0f, 50) : Pos;
-		Direct = true;
+		// the others spawn next to the witch: hide close by and stay alive
+		if(Now >= Bot.m_NextRoam)
+		{
+			Bot.m_NextRoam = Now + TickSpeed * (Visible ? 2 : 5);
+			if(!HideSpot(Pos, pTarget->GetPos(), &Bot.m_Roam))
+				Bot.m_Roam = Distance < 300 ? Pos - vec2(Delta.x > 0 ? 250.0f : -250.0f, 50) : Pos;
+		}
+		Goal = Bot.m_Roam;
+		Direct = !GameServer()->Collision()->IntersectLine(Pos, Goal) && distance(Pos, Goal) < 250;
 	}
-	else if(Class == EPlayerClass::Ghost && Distance > 160 && Distance < 500 && Visible)
+	else if(Class == EPlayerClass::Ghost && Distance > 120 && Distance < 500 && Visible)
 	{
-		Goal = pTarget->GetPos() + vec2(0, -96); // sneak in from above
+		// invisible, round to the back of the one who looks the other way
+		Goal = pTarget->GetPos() + vec2(pTarget->GetDirection().x > 0 ? -110.0f : 110.0f, -64);
+	}
+	else if(Class == EPlayerClass::Hunter && Distance > 180 && Distance < 500 && Visible)
+	{
+		Goal = pTarget->GetPos() + vec2(pTarget->GetDirection().x > 0 ? -64.0f : 64.0f, -140); // drop on him
 	}
 	else if(Class == EPlayerClass::Bat && Now < Bot.m_NextAbility)
 	{
@@ -169,13 +277,27 @@ void CBotManager::PlayZombie(int ClientId, CIcCharacter *pCharacter)
 	if(Class == EPlayerClass::Boomer && !Visible && Distance < 500)
 		BlastSpot(Pos, pTarget->GetPos(), &Goal);
 
+	if(Class == EPlayerClass::Smoker && pCharacter->GetHookedPlayer() >= 0)
+	{
+		const CIcCharacter *pVictim = m_pController->GetCharacter(pCharacter->GetHookedPlayer());
+		if(pVictim && !pVictim->IsInfected())
+		{
+			const CIcCharacter *pMate = FindClosest(pCharacter->GetHookedPlayer(), pVictim->GetPos(), false, false);
+			const vec2 Team = pMate ? pMate->GetPos() : pVictim->GetPos() + (pVictim->GetPos() - Pos);
+			Goal = Pos + vec2(Team.x > pVictim->GetPos().x ? -300.0f : 300.0f, 0);
+			Direct = true;
+			Bot.m_ProgressTick = Now;
+		}
+	}
+
 	Bot.m_NoClimb = false;
 	Navigate(Bot, pCharacter, Goal, Direct);
 	if(Bot.m_Climbing && !(Class == EPlayerClass::Boomer && ShouldExplode(ClientId, Pos)))
 		return;
 
 	// a boomer running in does not care who aims at it
-	if(Class != EPlayerClass::Boomer && Class != EPlayerClass::Witch)
+	// undead and voodoo go straight in, on the mines and under the guns
+	if(Class != EPlayerClass::Boomer && Class != EPlayerClass::Witch && Class != EPlayerClass::Undead && Class != EPlayerClass::Voodoo)
 		Dodge(Bot, pCharacter);
 
 	// jumping tricks
@@ -208,15 +330,25 @@ void CBotManager::PlayZombie(int ClientId, CIcCharacter *pCharacter)
 		Bot.m_HookUntil = Now + (int)(TickSpeed * HoldTime);
 		Input.m_Hook = 1;
 	}
-	else if(Class == EPlayerClass::Spider && !Input.m_Hook && Distance < 600 && Now > Bot.m_HookUntil + TickSpeed && random_float() < 0.05f)
+	else if(Class == EPlayerClass::Spider && !Input.m_Hook && Distance > 200 && Distance < 650 && Now > Bot.m_HookUntil + TickSpeed && random_float() < 0.05f)
 	{
-		// spread the web: hook a wall or the ceiling and wait for someone to walk into it
-		if(FindHookPoint(Pos, pTarget->GetPos(), &Bot.m_Anchor))
+		// hang under the ceiling on their way, or web a wall, and wait
+		vec2 Ceiling;
+		const bool Above = GameServer()->Collision()->IntersectLine(Pos, Pos - vec2(0, 350), nullptr, &Ceiling) && Pos.y - Ceiling.y > 100;
+		if(Above)
+			Bot.m_Anchor = Ceiling - vec2(0, 10);
+		if(Above || FindHookPoint(Pos, pTarget->GetPos(), &Bot.m_Anchor))
 		{
-			Bot.m_HookUntil = Now + TickSpeed * 2;
+			Bot.m_HookUntil = Now + TickSpeed * 3;
 			Input.m_Hook = 1;
 			SAY(ClientId, s_apSpider, 0.1f);
 		}
+	}
+
+	if(Class == EPlayerClass::Spider && Input.m_Hook && Distance > 200 && Bot.m_Anchor.y < Pos.y - 40 && std::abs(Bot.m_Anchor.x - Pos.x) < 40)
+	{
+		Input.m_Direction = 0; // just hang there
+		Input.m_Jump = 0;
 	}
 
 	vec2 Aim = Input.m_Hook ? Bot.m_Anchor - Pos : Delta + Bot.m_AimError;
@@ -248,8 +380,10 @@ void CBotManager::PlayZombie(int ClientId, CIcCharacter *pCharacter)
 	// the slug covers floors and walls with slime by holding fire
 	if(Class == EPlayerClass::Slug && Distance > 90 && Distance < 700 && Now % (TickSpeed * 2) < TickSpeed / 2)
 	{
-		Input.m_TargetX = Input.m_Direction * 40;
-		Input.m_TargetY = 100;
+		const int Turn = (Now / (TickSpeed * 2)) % 3;
+		const int Side = Delta.x > 0 ? 1 : -1;
+		Input.m_TargetX = Turn == 0 ? Input.m_Direction * 40 : Turn == 1 ? Side * 100 : Side * 40;
+		Input.m_TargetY = Turn == 0 ? 100 : Turn == 1 ? -30 : -100;
 		if(!(Input.m_Fire & 1))
 			Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;
 		return;

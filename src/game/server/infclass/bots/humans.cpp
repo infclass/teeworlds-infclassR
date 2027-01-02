@@ -209,6 +209,13 @@ CIcCharacter *CBotManager::PickTarget(int ClientId, vec2 From) const
 			Score *= 0.6f;
 		if(pZombie->IsFrozen())
 			Score += 300;
+		// a sniper takes the witch, the boomer and whatever flies first
+		const CIcCharacter *pSelf = m_pController->GetCharacter(ClientId);
+		if(pSelf && pSelf->GetPlayerClass() == EPlayerClass::Sniper)
+		{
+			const EPlayerClass Class = pZombie->GetPlayerClass();
+			Score *= Class == EPlayerClass::Witch ? 0.4f : Class == EPlayerClass::Boomer ? 0.7f : Class == EPlayerClass::Bat ? 0.6f : !pZombie->IsGrounded() ? 0.8f : 1.0f;
+		}
 		// the one dragging us to him
 		if(pZombie->GetHookedPlayer() == ClientId)
 			Score *= 0.2f;
@@ -828,7 +835,7 @@ bool CBotManager::WallErrand(int ClientId, CIcCharacter *pCharacter, vec2 *pGoal
 }
 
 // the place across the zombies' way where this bot's defence belongs
-bool CBotManager::FindGuardSpot(int ClientId, vec2 *pSpot, vec2 *pFrom) const
+bool CBotManager::FindGuardSpot(int ClientId, vec2 *pSpot, vec2 *pFrom, int Layer) const
 {
 	const std::vector<vec2> &vSpawns = m_pController->InfectedSpawns();
 	if(!m_HasCamp || vSpawns.empty())
@@ -844,7 +851,18 @@ bool CBotManager::FindGuardSpot(int ClientId, vec2 *pSpot, vec2 *pFrom) const
 	{
 		if(distance(Plan.m_Pos, m_Camp) < 100 && !Plan.m_vTraps.empty())
 		{
-			*pSpot = Plan.m_vTraps[ClientId % Plan.m_vTraps.size()];
+			if(Layer > 0 && Plan.m_vTraps.size() < 2)
+				return false;
+			*pSpot = Plan.m_vTraps[(ClientId + Layer) % Plan.m_vTraps.size()];
+			const CIcCharacter *pSelf = m_pController->GetCharacter(ClientId);
+			if(pSelf && pSelf->GetPlayerClass() == EPlayerClass::Looper)
+			{
+				for(const vec2 &Trap : Plan.m_vTraps)
+				{
+					if(distance(Trap, m_Camp) > distance(*pSpot, m_Camp))
+						*pSpot = Trap;
+				}
+			}
 			*pFrom = From;
 			return true;
 		}
@@ -857,7 +875,7 @@ bool CBotManager::FindGuardSpot(int ClientId, vec2 *pSpot, vec2 *pFrom) const
 	const int Width = GameServer()->Collision()->GetWidth();
 	const auto Point = [&](int i) { return vec2((Route[i] % Width) * 32.0f + 16, (Route[i] / Width) * 32.0f + 16); };
 	// not everyone on one spot: several lines of defence
-	const float Wanted = 220.0f + (ClientId % 4) * 70.0f;
+	const float Wanted = 220.0f + (ClientId % 4) * 70.0f + Layer * 100.0f;
 	float Walked = 0;
 	int Chosen = -1;
 	for(int i = (int)Route.size() - 2; i >= 0; i--)
@@ -881,6 +899,39 @@ bool CBotManager::FindGuardSpot(int ClientId, vec2 *pSpot, vec2 *pFrom) const
 	return Chosen >= 0;
 }
 
+int CBotManager::ZombiesAround(vec2 Pos, float Radius) const
+{
+	int Num = 0;
+	for(int i = 0; i < MAX_CLIENTS; i++)
+	{
+		const CIcCharacter *pOther = m_pController->GetCharacter(i);
+		Num += pOther && pOther->IsAlive() && pOther->IsInfected() && distance(Pos, pOther->GetPos()) < Radius;
+	}
+	return Num;
+}
+
+// an angle at which a bouncing bullet reaches the target off a wall
+bool CBotManager::Ricochet(vec2 From, vec2 Target, vec2 *pAim) const
+{
+	for(int Degrees = 0; Degrees < 360; Degrees += 5)
+	{
+		const vec2 Dir = direction(Degrees * pi / 180.0f);
+		vec2 Pos = From;
+		vec2 Vel = Dir * 12.0f;
+		int Bounces = 0;
+		for(int Step = 0; Step < 55 && Bounces <= 1; Step++)
+		{
+			GameServer()->Collision()->MovePoint(&Pos, &Vel, 1.0f, &Bounces);
+			if(Bounces && distance(Pos, Target) < 24)
+			{
+				*pAim = Dir * 100.0f;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 // what a real player does first: set up while there is still time
 bool CBotManager::Prepare(int ClientId, CIcCharacter *pCharacter, vec2 *pGoal, bool *pPlacing)
 {
@@ -894,11 +945,16 @@ bool CBotManager::Prepare(int ClientId, CIcCharacter *pCharacter, vec2 *pGoal, b
 
 	const bool Wall = Class == EPlayerClass::Engineer || Class == EPlayerClass::Looper;
 	bool Missing = false;
+	int Layer = 0; // how many mines are out already
 	vec2 Standing;
 	if(Wall)
 		Missing = !FindWall(ClientId, pCharacter, &Standing);
 	else if(Class == EPlayerClass::Scientist)
-		Missing = !FindOwn<CScientistMine>(pWorld, ClientId);
+	{
+		for(TEntityPtr<CScientistMine> p = pWorld->FindFirst<CScientistMine>(); p; ++p)
+			Layer += p->GetOwner() == ClientId;
+		Missing = Layer < g_Config.m_InfMineLimit && Layer < 2;
+	}
 	else if(Class == EPlayerClass::Biologist)
 		Missing = !FindOwn<CBiologistMine>(pWorld, ClientId) && pCharacter->GetAmmo(static_cast<EWeapon>(WEAPON_LASER)) != 0;
 	else if(Class == EPlayerClass::Soldier)
@@ -911,7 +967,7 @@ bool CBotManager::Prepare(int ClientId, CIcCharacter *pCharacter, vec2 *pGoal, b
 		return false;
 	vec2 Spot, From;
 	if(!Missing || Now < Bot.m_PrepareAfter || Now < Bot.m_NextAbility || !m_HasCamp || distance(Pos, m_Camp) > 1300 ||
-		!FindGuardSpot(ClientId, &Spot, &From))
+		!FindGuardSpot(ClientId, &Spot, &From, Layer))
 	{
 		Bot.m_PrepareSince = 0;
 		return false;
@@ -990,9 +1046,27 @@ bool CBotManager::UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacte
 				SAY(ClientId, s_apBomb, 0.3f);
 			return true;
 		}
-		// blow it up when a zombie walks into it
-		const CIcCharacter *pNearBomb = FindClosest(ClientId, pBomb->GetPos(), true, false);
-		if(!pNearBomb || distance(pNearBomb->GetPos(), pBomb->GetPos()) > 140 || distance(Pos, pBomb->GetPos()) < 150)
+		// blow it up for two or three at once; a single one only if it is breaking through
+		// or nobody else is coming. The last charge is saved for the breakthrough.
+		int Inside = 0;
+		int Coming = 0;
+		bool Breaking = false;
+		for(int i = 0; i < MAX_CLIENTS; i++)
+		{
+			const CIcCharacter *pOther = m_pController->GetCharacter(i);
+			if(!pOther || !pOther->IsAlive() || !pOther->IsInfected())
+				continue;
+			const float ToBomb = distance(pOther->GetPos(), pBomb->GetPos());
+			Coming += ToBomb < 260;
+			if(ToBomb > 140)
+				continue;
+			Inside++;
+			const CIcCharacter *pVictim = FindClosest(ClientId, pOther->GetPos(), false, false);
+			Breaking |= pVictim && distance(pVictim->GetPos(), pOther->GetPos()) < 150;
+		}
+		const bool Last = pBomb->GetNbBombs() <= 1;
+		const bool Worth = Breaking || Inside >= (Last ? 3 : 2) || (!Last && Inside == 1 && Coming == 1);
+		if(!Inside || !Worth || distance(Pos, pBomb->GetPos()) < 150)
 			return false;
 		Do(WEAPON_HAMMER, ToZombie, 0.5f);
 		return true;
@@ -1026,11 +1100,27 @@ bool CBotManager::UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacte
 			Do(WEAPON_GRENADE, vec2(ToZombie.x > 0 ? -300.0f : 300.0f, -150), 1.0f);
 			return true;
 		}
+		if(Ready && pZombie && Distance > 250 && pCharacter->HasSuperWeaponIndicator() && HasAmmo(WEAPON_LASER) && ZombiesAround(pZombie->GetPos(), 200) >= 3)
+		{
+			Do(WEAPON_LASER, ToZombie, 1.5f);
+			return true;
+		}
 		return pIncoming && PlaceTrap(ClientId, pCharacter, pIncoming->GetPos(), false);
 	case EPlayerClass::Biologist:
 		// the trap eats the whole laser ammo
 		if(Distance > 150 && HasAmmo(WEAPON_LASER))
 			return pIncoming && PlaceTrap(ClientId, pCharacter, pIncoming->GetPos(), false);
+		// nobody in sight, but one is coming round the corner
+		if(Ready && !pZombie && pIncoming && HasAmmo(WEAPON_SHOTGUN) && distance(Pos, pIncoming->GetPos()) < 450 &&
+			GameServer()->Collision()->IntersectLine(Pos, pIncoming->GetPos()))
+		{
+			vec2 Aim;
+			if(Ricochet(Pos, pIncoming->GetPos(), &Aim))
+			{
+				Do(WEAPON_SHOTGUN, Aim, 1.0f);
+				return true;
+			}
+		}
 		return false;
 	case EPlayerClass::Sniper:
 	{
@@ -1040,8 +1130,8 @@ bool CBotManager::UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacte
 			Input.m_Jump = 0;
 			Input.m_Hook = 0;
 			Bot.m_ComboTick = 0;
-			// somebody is too close, get down
-			if(Distance < 150)
+			// somebody is too close, maybe from behind: get down
+			if(Distance < 200 || (pIncoming && distance(Pos, pIncoming->GetPos()) < 180))
 				Do(WEAPON_HAMMER, ToZombie, 6.0f);
 			else if(pZombie && Ready && HasAmmo(WEAPON_LASER))
 				Do(WEAPON_LASER, direction(std::atan2(ToZombie.y, ToZombie.x) + Bot.m_AimError.x) * Distance, 1.0f + (1.0f - Bot.m_Skill));
@@ -1061,7 +1151,10 @@ bool CBotManager::UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacte
 			}
 			return true;
 		}
-		if(Ready && pCharacter->IsGrounded() && Distance > 300 && Distance < 700)
+		// only with a teammate between the sniper and them, and nobody sneaking up
+		const CIcCharacter *pFront = pZombie ? FindClosest(ClientId, pZombie->GetPos(), false, false) : nullptr;
+		const bool Covered = pFront && distance(Pos, pFront->GetPos()) < 450 && distance(pFront->GetPos(), pZombie->GetPos()) < Distance;
+		if(Ready && Covered && pCharacter->IsGrounded() && Distance > 300 && Distance < 700 && distance(Pos, pIncoming->GetPos()) > 300)
 		{
 			Bot.m_ComboTick = Now;
 			return true;
@@ -1100,9 +1193,10 @@ bool CBotManager::UseAbility(int ClientId, CIcCharacter *pCharacter, CIcCharacte
 			Do(WEAPON_HAMMER, ToZombie, 0.4f); // charge it
 			return true;
 		}
-		if(Distance > 150 && Distance < 350 && HasAmmo(WEAPON_GRENADE))
+		if(Distance > 150 && Distance < 450 && HasAmmo(WEAPON_GRENADE))
 		{
-			Do(WEAPON_GRENADE, ToZombie - vec2(0, Distance / 8), 3.0f);
+			// a bunch gets the next one sooner
+			Do(WEAPON_GRENADE, ToZombie - vec2(0, Distance / 8), ZombiesAround(pZombie->GetPos(), 130) >= 2 ? 2.0f : 4.0f);
 			return true;
 		}
 		return false;
@@ -1154,7 +1248,7 @@ int CBotManager::ChooseWeapon(CIcCharacter *pCharacter, float Distance) const
 		return WEAPON_HAMMER;
 	if((Class == EPlayerClass::Sniper || Class == EPlayerClass::Looper || Class == EPlayerClass::Ninja) && Ready(WEAPON_LASER))
 		return WEAPON_LASER;
-	if(Class == EPlayerClass::Scientist && Distance > 200 && Ready(WEAPON_LASER))
+	if(Class == EPlayerClass::Scientist && Distance > 200 && !pCharacter->HasSuperWeaponIndicator() && Ready(WEAPON_LASER))
 		return WEAPON_LASER;
 	if(Class == EPlayerClass::Hero)
 	{
