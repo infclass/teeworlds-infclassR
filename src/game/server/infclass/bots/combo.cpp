@@ -29,6 +29,9 @@ void CBotManager::EndCombo(float Pause)
 	m_AskTick = 0;
 	m_Agreed = false;
 	m_Requested = false;
+	m_LaunchVel = vec2(0, 0);
+	m_aExtra[0] = m_aExtra[1] = -1;
+	m_ReadyTick = 0;
 	m_NextCombo = Server()->Tick() + (int)(Server()->TickSpeed() * Pause);
 }
 
@@ -46,10 +49,17 @@ bool CBotManager::HumanAbove(vec2 From) const
 	return false;
 }
 
+bool CBotManager::IsExtraRider(int ClientId) const
+{
+	return ClientId == m_aExtra[0] || ClientId == m_aExtra[1];
+}
+
 // the nearest place to stand from which a boom flight ends at some human up there
-bool CBotManager::FindLaunchSpot(vec2 From, vec2 *pSpot) const
+bool CBotManager::FindLaunchSpot(vec2 From, vec2 *pSpot, vec2 *pTarget, vec2 *pVel) const
 {
 	CCollision *pCollision = GameServer()->Collision();
+	*pVel = vec2(0, 0);
+	*pTarget = vec2(0, 0);
 
 	// places the players marked come first, their word is enough
 	float BestMark = 1000;
@@ -64,6 +74,27 @@ bool CBotManager::FindLaunchSpot(vec2 From, vec2 *pSpot) const
 		}
 	}
 	if(BestMark < 1000)
+		return true;
+
+	// then the worked out ones, if somebody is where that flight ends
+	float BestPlan = 1600;
+	for(const SPlanBoom &Boom : m_vBooms)
+	{
+		if(distance(From, Boom.m_Spot) >= BestPlan)
+			continue;
+		for(int i = 0; i < MAX_CLIENTS; i++)
+		{
+			const CIcCharacter *pHuman = m_pController->GetCharacter(i);
+			if(!pHuman || !pHuman->IsAlive() || pHuman->IsInfected() || distance(pHuman->GetPos(), Boom.m_Target) > 400)
+				continue;
+			BestPlan = distance(From, Boom.m_Spot);
+			*pSpot = Boom.m_Spot;
+			*pTarget = Boom.m_Target;
+			*pVel = Boom.m_Vel;
+			break;
+		}
+	}
+	if(BestPlan < 1600)
 		return true;
 
 	const int FromX = (int)(From.x / 32);
@@ -102,7 +133,13 @@ void CBotManager::AskPlayerForRide(int Boomer)
 {
 	const vec2 Pos = m_pController->GetCharacter(Boomer)->GetPos();
 	const bool Marked = std::any_of(m_vMarks.begin(), m_vMarks.end(), [&](const vec2 &Mark) { return distance(Mark, Pos) < 100; });
-	if(!HumanAbove(Pos) || (!Marked && GameServer()->Collision()->IntersectLine(Pos, Pos + vec2(0, -96))))
+	const SPlanBoom *pPlanned = nullptr;
+	for(const SPlanBoom &Boom : m_vBooms)
+	{
+		if(distance(Pos, Boom.m_Spot) < 80)
+			pPlanned = &Boom;
+	}
+	if(!pPlanned && (!HumanAbove(Pos) || (!Marked && GameServer()->Collision()->IntersectLine(Pos, Pos + vec2(0, -96)))))
 		return;
 
 	int Best = -1;
@@ -125,6 +162,11 @@ void CBotManager::AskPlayerForRide(int Boomer)
 
 	m_Boomer = Boomer;
 	m_Jumper = Best;
+	if(pPlanned)
+	{
+		m_LaunchTarget = pPlanned->m_Target;
+		m_LaunchVel = pPlanned->m_Vel;
+	}
 	m_ComboStart = m_AskTick = Server()->Tick();
 	m_Agreed = false;
 	m_LaunchTick = 0;
@@ -232,10 +274,20 @@ void CBotManager::UpdateCombo()
 			SAY(m_Jumper, s_apFly, 0.7f);
 			// standing inside each other the blast would throw sideways: send the rider up
 			CIcCharacter *pRider = m_pController->GetCharacter(m_Jumper);
-			if(pRider && m_OnHeadInside)
+			if(length(m_LaunchVel) > 0)
+			{
+				// everybody who made it onto the boomer flies
+				for(int Id : {m_Jumper, m_aExtra[0], m_aExtra[1]})
+				{
+					CIcCharacter *pFlyer = Id >= 0 ? AnyZombie(Id) : nullptr;
+					if(pFlyer && distance(pFlyer->GetPos(), m_LaunchSpot) < 80)
+						pFlyer->SetVelocity(m_LaunchVel);
+				}
+			}
+			else if(pRider && m_OnHeadInside)
 				pRider->SetVelocity(vec2(pRider->Velocity().x * 0.15f, -maximum(length(pRider->Velocity()), 30.0f)));
 		}
-		else if(!(m_Requested ? AnyZombie(m_Jumper) : Zombie(m_Jumper)) || !AnyZombie(m_Boomer) || Now > m_ComboStart + TickSpeed * (m_Requested ? 25 : 12))
+		else if(!(m_Requested ? AnyZombie(m_Jumper) : Zombie(m_Jumper)) || !AnyZombie(m_Boomer) || Now > m_ComboStart + TickSpeed * (m_Requested ? 25 : length(m_LaunchVel) > 0 ? 22 : 12))
 			EndCombo(m_AskTick ? 20 : 5);
 		else if(m_AskTick && !m_Agreed && pBoomerPlayer && pBoomerPlayer->m_LastEmoticon == EMOTICON_HEARTS && pBoomerPlayer->m_LastEmote >= m_AskTick)
 		{
@@ -282,12 +334,12 @@ void CBotManager::UpdateCombo()
 			}
 		}
 
-		vec2 Spot;
-		if(!FindLaunchSpot(Pos, &Spot))
+		vec2 Spot, Target, Vel;
+		if(!FindLaunchSpot(Pos, &Spot, &Target, &Vel))
 			continue;
 		std::vector<int> Path;
 		FindPath(Pos, Spot, Path);
-		if(distance(Pos, Spot) > 48 && (Path.empty() || Path.size() > 80))
+		if(distance(Pos, Spot) > 48 && (Path.empty() || Path.size() > (length(Vel) > 0 ? 150u : 80u)))
 			continue;
 
 		for(int j = 0; j < MAX_CLIENTS; j++)
@@ -312,9 +364,27 @@ void CBotManager::UpdateCombo()
 			m_Boomer = b;
 			m_Jumper = j;
 			m_LaunchSpot = Spot;
+			m_LaunchTarget = Target;
+			m_LaunchVel = Vel;
 			m_ComboStart = Now;
 			m_LaunchTick = 0;
 			m_OnHeadTick = 0;
+			m_ReadyTick = 0;
+			m_aExtra[0] = m_aExtra[1] = -1;
+			// one boom can send a whole bunch: call more who are near
+			if(length(Vel) > 0)
+			{
+				int Num = 0;
+				for(int e = 0; e < MAX_CLIENTS && Num < 2; e++)
+				{
+					CIcCharacter *pMore = Zombie(e);
+					if(!pMore || e == b || e == j || pMore->GetPlayerClass() == EPlayerClass::Boomer || m_aBots[e].m_Mood == EMood::Rage ||
+						distance(pMore->GetPos(), Spot) > 450 || random_float() < 0.3f)
+						continue;
+					m_aExtra[Num++] = e;
+					SAY(e, s_apAgree, 0.2f);
+				}
+			}
 			return;
 		}
 	}
@@ -323,7 +393,7 @@ void CBotManager::UpdateCombo()
 // true if the bot is busy with the trick this tick
 bool CBotManager::PlayCombo(int ClientId, CIcCharacter *pCharacter)
 {
-	if(m_Jumper < 0 || (ClientId != m_Jumper && ClientId != m_Boomer))
+	if(m_Jumper < 0 || (ClientId != m_Jumper && ClientId != m_Boomer && !IsExtraRider(ClientId)))
 		return false;
 
 	SBot &Bot = m_aBots[ClientId];
@@ -337,15 +407,19 @@ bool CBotManager::PlayCombo(int ClientId, CIcCharacter *pCharacter)
 	Input.m_Jump = 0;
 	Input.m_Direction = 0;
 
-	if(ClientId == m_Jumper && m_LaunchTick)
+	const bool Rider = ClientId != m_Boomer;
+	if(Rider && m_LaunchTick)
 	{
 		// in the air: steer to the victim, jump again at the top, grab on
 		CIcCharacter *pHuman = FindClosest(ClientId, Pos, false, false);
 		if(!pHuman)
 			return false;
 		const vec2 Delta = pHuman->GetPos() - Pos;
-		Input.m_Direction = Delta.x > 0 ? 1 : -1;
-		Input.m_Jump = Now > m_LaunchTick + TickSpeed / 3 && Delta.y < 0 && Now % 10 < 5;
+		const bool Planned = length(m_LaunchVel) > 0;
+		// a worked out flight is flown as worked out: towards its end, second jump at the top
+		const vec2 Toward = Planned && distance(Pos, m_LaunchTarget) > 250 ? m_LaunchTarget - Pos : Delta;
+		Input.m_Direction = Toward.x > 0 ? 1 : -1;
+		Input.m_Jump = Now > m_LaunchTick + TickSpeed / 3 && Toward.y < 0 && (!Planned || pCharacter->Velocity().y >= 0) && Now % 10 < 5;
 		Input.m_Hook = length(Delta) < 370 && !GameServer()->Collision()->IntersectLine(Pos, pHuman->GetPos());
 		Input.m_TargetX = round_to_int(Delta.x);
 		Input.m_TargetY = round_to_int(Delta.y);
@@ -354,7 +428,7 @@ bool CBotManager::PlayCombo(int ClientId, CIcCharacter *pCharacter)
 		return true;
 	}
 
-	CIcCharacter *pOther = m_pController->GetCharacter(ClientId == m_Jumper ? m_Boomer : m_Jumper);
+	CIcCharacter *pOther = m_pController->GetCharacter(Rider ? m_Boomer : m_Jumper);
 	if(!pOther)
 		return false;
 	const vec2 Delta = pOther->GetPos() - Pos;
@@ -383,7 +457,7 @@ bool CBotManager::PlayCombo(int ClientId, CIcCharacter *pCharacter)
 	Input.m_TargetX = round_to_int(std::cos(Bot.m_AimAngle) * 100);
 	Input.m_TargetY = round_to_int(std::sin(Bot.m_AimAngle) * 100);
 
-	if(ClientId == m_Jumper)
+	if(Rider)
 	{
 		// a real boomer has not said yes yet: stand next to him and wait
 		if(m_AskTick && !m_Agreed)
@@ -400,7 +474,7 @@ bool CBotManager::PlayCombo(int ClientId, CIcCharacter *pCharacter)
 		// hop onto the head
 		if(absolute(Delta.x) < 90 && Delta.y < -40 && pCharacter->IsGrounded())
 			Input.m_Jump = Now % 10 < 5;
-		if(absolute(Delta.x) < 24 && absolute(Delta.y) < 75)
+		if(ClientId == m_Jumper && absolute(Delta.x) < 24 && absolute(Delta.y) < 75)
 		{
 			m_OnHeadTick = Now;
 			m_OnHeadInside = length(Delta) < 45;
@@ -414,7 +488,18 @@ bool CBotManager::PlayCombo(int ClientId, CIcCharacter *pCharacter)
 		Input.m_Direction = Off > 0 ? 1 : -1;
 
 	// the boomer goes off when the friend is right on top
-	if(absolute(Delta.x) < 12 && Delta.y <= 8 && Delta.y > -75)
+	const bool OnBoard = absolute(Delta.x) < 12 && Delta.y <= 8 && Delta.y > -75;
+	if(OnBoard && !m_ReadyTick)
+		m_ReadyTick = Now;
+	// wait a moment for the others who are coming
+	bool Waiting = false;
+	for(int Id : m_aExtra)
+	{
+		const CIcCharacter *pMore = Id >= 0 ? m_pController->GetCharacter(Id) : nullptr;
+		if(pMore && pMore->IsAlive() && distance(pMore->GetPos(), Pos) > 60)
+			Waiting = Now < m_ReadyTick + TickSpeed * 3 / 2;
+	}
+	if(OnBoard && !Waiting)
 	{
 		m_OnHeadInside = length(Delta) < 45;
 		Input.m_Fire = (Input.m_Fire + 1) & INPUT_STATE_MASK;

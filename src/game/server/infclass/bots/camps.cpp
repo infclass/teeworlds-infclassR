@@ -86,6 +86,7 @@ void CBotManager::LoadCamps()
 void CBotManager::LoadPlan()
 {
 	m_vPlan.clear();
+	m_vBooms.clear();
 	char aPath[IO_MAX_PATH_LENGTH];
 	str_format(aPath, sizeof(aPath), "botbase/%s.plan.txt", m_aLoadedMap);
 	char *pData = GameServer()->Storage()->ReadFileStr(aPath, IStorage::TYPE_ALL);
@@ -98,8 +99,13 @@ void CBotManager::LoadPlan()
 		const char *pEnd = str_find(pNext, "\n");
 		str_truncate(aLine, sizeof(aLine), pNext, pEnd ? (int)(pEnd - pNext) : str_length(pNext));
 		pNext = pEnd ? pEnd + 1 : nullptr;
-		float x, y;
+		float x, y, tx, ty, vx, vy;
 		int Good;
+		if(std::sscanf(aLine, "boom %f %f %f %f %f %f", &x, &y, &tx, &ty, &vx, &vy) == 6)
+		{
+			m_vBooms.push_back(SPlanBoom{vec2(x, y), vec2(tx, ty), vec2(vx, vy)});
+			continue;
+		}
 		if(std::sscanf(aLine, "camp %f %f %d", &x, &y, &Good) == 3)
 			m_vPlan.push_back(SPlanCamp{vec2(x, y), Good != 0, {}});
 		else if(std::sscanf(aLine, "trap %f %f", &x, &y) == 2 && !m_vPlan.empty())

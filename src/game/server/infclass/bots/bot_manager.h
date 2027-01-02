@@ -260,7 +260,8 @@ private:
 	void UpdateCombo();
 	bool PlayCombo(int ClientId, CIcCharacter *pCharacter);
 	void EndCombo(float Pause);
-	bool FindLaunchSpot(vec2 From, vec2 *pSpot) const;
+	bool FindLaunchSpot(vec2 From, vec2 *pSpot, vec2 *pTarget, vec2 *pVel) const;
+	bool IsExtraRider(int ClientId) const;
 	bool HumanAbove(vec2 From) const;
 	void AskPlayerForRide(int Boomer);
 	void AnswerLaunchRequests();
@@ -329,6 +330,14 @@ private:
 		std::vector<vec2> m_vTraps;
 	};
 	std::vector<SPlanCamp> m_vPlan;
+	// boom launches worked out for each map: where to stand, where it gets, how fast
+	struct SPlanBoom
+	{
+		vec2 m_Spot;
+		vec2 m_Target;
+		vec2 m_Vel;
+	};
+	std::vector<SPlanBoom> m_vBooms;
 	void LoadPlan();
 	bool PickPlanned(vec2 TeamCenter, const std::vector<vec2> &vZombies, vec2 *pCamp) const;
 	bool m_WasInfection = false;
@@ -377,6 +386,10 @@ private:
 	int m_LaunchTick = 0; // 0: not exploded yet
 	int m_NextCombo = 0;
 	vec2 m_LaunchSpot = vec2(0, 0);
+	vec2 m_LaunchTarget = vec2(0, 0);
+	vec2 m_LaunchVel = vec2(0, 0); // zero: not a planned flight
+	int m_aExtra[2] = {-1, -1}; // more riders on the same boom
+	int m_ReadyTick = 0; // since the first rider has been on
 	int m_AskTick = 0; // a real boomer was asked, waiting for a heart
 	bool m_Agreed = false;
 	bool m_Requested = false; // a real zombie called the boomer
