@@ -116,7 +116,6 @@ void CBotManager::Tick()
 
 void CBotManager::OnRoundStart()
 {
-	m_vClimb.clear(); // the map may have changed
 	m_vGoodMoves.clear();
 	m_HasCamp = false;
 	m_NumHumans = 0;

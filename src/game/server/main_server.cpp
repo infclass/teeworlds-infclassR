@@ -15,6 +15,42 @@
 
 #include <csignal>
 
+#if defined(CONF_FAMILY_WINDOWS)
+// a game server on a home computer: its window sits behind the game, and Windows
+// would treat it as something in the background that may wait
+static void KeepServerResponsive()
+{
+	// a click in the console window must not pause the server until a key is pressed
+	const HANDLE Input = GetStdHandle(STD_INPUT_HANDLE);
+	DWORD Mode = 0;
+	if(GetConsoleMode(Input, &Mode))
+		SetConsoleMode(Input, (Mode & ~(DWORD)0x0040) | 0x0080); // quick edit off
+
+	SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+
+	// no power saving for this process, and precise timers even when the window is hidden
+	struct
+	{
+		ULONG Version;
+		ULONG ControlMask;
+		ULONG StateMask;
+	} Throttling = {1, 0x1 | 0x4, 0};
+	using FSetProcessInformation = BOOL(WINAPI *)(HANDLE, int, LPVOID, DWORD);
+	const auto pSetProcessInformation = reinterpret_cast<FSetProcessInformation>(reinterpret_cast<void *>(GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetProcessInformation")));
+	if(pSetProcessInformation)
+		pSetProcessInformation(GetCurrentProcess(), 4 /* ProcessPowerThrottling */, &Throttling, sizeof(Throttling));
+
+	const HMODULE Timers = LoadLibraryA("winmm.dll");
+	if(Timers)
+	{
+		using FTimeBeginPeriod = UINT(WINAPI *)(UINT);
+		const auto pTimeBeginPeriod = reinterpret_cast<FTimeBeginPeriod>(reinterpret_cast<void *>(GetProcAddress(Timers, "timeBeginPeriod")));
+		if(pTimeBeginPeriod)
+			pTimeBeginPeriod(1);
+	}
+}
+#endif
+
 int main(int argc, const char **argv) // ignore_convention
 {
 	CCmdlineFix CmdlineFix(&argc, &argv);
@@ -33,6 +69,7 @@ int main(int argc, const char **argv) // ignore_convention
 	}
 
 #if defined(CONF_FAMILY_WINDOWS)
+	KeepServerResponsive();
 	CWindowsComLifecycle WindowsComLifecycle(false);
 #endif
 

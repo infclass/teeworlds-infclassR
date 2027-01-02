@@ -431,6 +431,7 @@ private:
 	std::vector<int> m_vStuckUntil; // tiles where bots got stuck lately
 	int m_ThinkBudget = 0; // moves the planner may still try in this tick
 	mutable std::vector<signed char> m_vClimb; // per tile cache of CanClimbTo, -1 is unknown
+	mutable std::vector<signed char> m_vFree; // the same for IsFree
 	SBot m_aBots[MAX_CLIENTS] = {};
 };
 

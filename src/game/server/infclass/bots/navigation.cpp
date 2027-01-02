@@ -24,12 +24,16 @@ bool CBotManager::IsFree(int x, int y) const
 	if(x < 0 || y < 0 || x >= pCollision->GetWidth() || y >= pCollision->GetHeight())
 		return false;
 
+	// asked thousands of times for one path, and the map does not change
+	if((int)m_vFree.size() != pCollision->GetWidth() * pCollision->GetHeight())
+		m_vFree.assign(pCollision->GetWidth() * pCollision->GetHeight(), -1);
+	signed char &Known = m_vFree[y * pCollision->GetWidth() + x];
+	if(Known >= 0)
+		return Known;
 	const vec2 Center(x * TILE + TILE / 2, y * TILE + TILE / 2);
-	if(pCollision->CheckPoint(Center))
-		return false;
-
 	const int Zone = m_pController->GetDamageZoneValueAt(Center);
-	return Zone != ZONE_DAMAGE_DEATH && Zone != ZONE_DAMAGE_DEATH_INFECTED;
+	Known = !pCollision->CheckPoint(Center) && Zone != ZONE_DAMAGE_DEATH && Zone != ZONE_DAMAGE_DEATH_INFECTED;
+	return Known;
 }
 
 // can a tee get up to this tile: by jumping from ground below, or by hooking something above
@@ -91,6 +95,7 @@ void CBotManager::FindPath(vec2 From, vec2 To, std::vector<int> &Path) const
 	std::priority_queue<SNode, std::vector<SNode>, std::greater<SNode>> Open;
 	vCost[Start] = 0;
 	Open.push({0.0f, Start});
+	std::vector<bool> vDone(Width * Height, false);
 
 	const auto Solid = [&](int x, int y) { return pCollision->CheckPoint(vec2(x * TILE + TILE / 2, y * TILE + TILE / 2)); };
 
@@ -100,6 +105,9 @@ void CBotManager::FindPath(vec2 From, vec2 To, std::vector<int> &Path) const
 		Open.pop();
 		if(Index == Goal)
 			break;
+		if(vDone[Index])
+			continue;
+		vDone[Index] = true;
 
 		const int x = Index % Width;
 		const int y = Index / Width;
@@ -108,6 +116,7 @@ void CBotManager::FindPath(vec2 From, vec2 To, std::vector<int> &Path) const
 				return;
 			vCost[Next] = Cost;
 			vParent[Next] = Index;
+			vDone[Next] = false;
 			Open.push({Cost + absolute(Next % Width - GoalX) + absolute(Next / Width - GoalY), Next});
 		};
 		const auto [First, Last] = m_RoutesFrom.equal_range(Index);

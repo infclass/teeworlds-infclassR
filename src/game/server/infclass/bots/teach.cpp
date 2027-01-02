@@ -53,6 +53,18 @@ void CBotManager::LoadMapData()
 	LoadRoutes("botbase", true);
 	LoadRoutes("botdata", false);
 	LoadCamps();
+
+	// look at the whole map once now, not bit by bit in the middle of the game
+	m_vFree.clear();
+	m_vClimb.clear();
+	for(int y = 0; y < pCollision->GetHeight(); y++)
+	{
+		for(int x = 0; x < pCollision->GetWidth(); x++)
+		{
+			if(IsFree(x, y))
+				CanClimbTo(x, y);
+		}
+	}
 }
 
 void CBotManager::LoadRoutes(const char *pFolder, bool Base)
