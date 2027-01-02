@@ -29,6 +29,44 @@ int CBotManager::Climbs(const std::vector<int> &Path) const
 	return Result;
 }
 
+// one of the hand-drawn places for this map: the good ones mostly, not always the same
+bool CBotManager::PickPlanned(vec2 TeamCenter, const std::vector<vec2> &vZombies, vec2 *pCamp) const
+{
+	CCollision *pCollision = GameServer()->Collision();
+	bool Found = false;
+	float BestScore = 0;
+	std::vector<int> Path;
+	for(const SPlanCamp &Plan : m_vPlan)
+	{
+		const float Experience = CampExperience(Plan.m_Pos);
+		if(Experience <= -5000.0f) // a player said no
+			continue;
+		FindPath(TeamCenter, Plan.m_Pos, Path);
+		if(Path.empty())
+			continue;
+		float Score = (Plan.m_Good ? 1200.0f : 0.0f) + random_float() * 1100.0f + Experience - Path.size() * 3.0f - Climbs(Path) * 20.0f;
+		for(const vec2 &Zombie : vZombies)
+		{
+			for(int Node : Path)
+			{
+				const vec2 Point((Node % pCollision->GetWidth()) * 32.0f + 16, (Node / pCollision->GetWidth()) * 32.0f + 16);
+				if(distance(Point, Zombie) < 200)
+				{
+					Score -= 900;
+					break;
+				}
+			}
+		}
+		if(!Found || Score > BestScore)
+		{
+			Found = true;
+			BestScore = Score;
+			*pCamp = Plan.m_Pos;
+		}
+	}
+	return Found;
+}
+
 // far from where zombies come from and where they are now, not too far to get to
 bool CBotManager::PickCamp(vec2 TeamCenter, vec2 *pCamp) const
 {
@@ -40,6 +78,11 @@ bool CBotManager::PickCamp(vec2 TeamCenter, vec2 *pCamp) const
 		if(pCharacter && pCharacter->IsAlive() && pCharacter->IsInfected())
 			vZombies.push_back(pCharacter->GetPos());
 	}
+
+	// a player's own marks come before the drawn plan
+	const bool Marked = std::any_of(m_vCampSpots.begin(), m_vCampSpots.end(), [](const SCampSpot &Spot) { return Spot.m_Mark > 0; });
+	if(!Marked && PickPlanned(TeamCenter, vZombies, pCamp))
+		return true;
 
 	std::vector<std::pair<float, vec2>> vSpots;
 	// while training, now and then try somewhere new whatever memory says
@@ -85,7 +128,7 @@ bool CBotManager::PickCamp(vec2 TeamCenter, vec2 *pCamp) const
 		vSpots.emplace_back(900.0f + FromZombie - distance(Known.m_Pos, TeamCenter) * 0.4f + CampExperience(Known.m_Pos), Known.m_Pos);
 	}
 	// the player's marks, when a map has any, are the only places to camp
-	if(std::any_of(m_vCampSpots.begin(), m_vCampSpots.end(), [](const SCampSpot &Spot) { return Spot.m_Mark > 0; }))
+	if(Marked)
 	{
 		vSpots.clear();
 		for(const SCampSpot &Known : m_vCampSpots)
@@ -167,6 +210,11 @@ void CBotManager::UpdateTeam()
 		const CIcCharacter *pCharacter = m_pController->GetCharacter(i);
 		Infection = pCharacter && pCharacter->IsAlive() && pCharacter->IsInfected();
 	}
+	// the round is over: next time think again where to go
+	if(m_WasInfection && !Infection)
+		m_HasCamp = false;
+	m_WasInfection = Infection;
+
 	int Zombies = 0;
 	int Defenders = 0;
 	for(int i = 0; i < MAX_CLIENTS; i++)

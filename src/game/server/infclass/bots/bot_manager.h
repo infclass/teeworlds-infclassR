@@ -321,6 +321,17 @@ private:
 	void CampCommand(int ClientId, const char *pCommand);
 	void LearnCamp(int Defenders, int Lost, int Zombies);
 	std::vector<SCampSpot> m_vCampSpots;
+	// bases and trap places drawn by hand for each map (botbase/<map>.plan.txt)
+	struct SPlanCamp
+	{
+		vec2 m_Pos;
+		bool m_Good;
+		std::vector<vec2> m_vTraps;
+	};
+	std::vector<SPlanCamp> m_vPlan;
+	void LoadPlan();
+	bool PickPlanned(vec2 TeamCenter, const std::vector<vec2> &vZombies, vec2 *pCamp) const;
+	bool m_WasInfection = false;
 	vec2 m_CallPos; // where a player wants the team, for a while
 	// defences put up before anybody comes (humans.cpp)
 	bool Prepare(int ClientId, CIcCharacter *pCharacter, vec2 *pGoal, bool *pPlacing);

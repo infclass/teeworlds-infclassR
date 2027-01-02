@@ -839,6 +839,16 @@ bool CBotManager::FindGuardSpot(int ClientId, vec2 *pSpot, vec2 *pFrom) const
 		if(distance(Spawn, m_Camp) < distance(From, m_Camp))
 			From = Spawn;
 	}
+	// drawn by hand for this base
+	for(const SPlanCamp &Plan : m_vPlan)
+	{
+		if(distance(Plan.m_Pos, m_Camp) < 100 && !Plan.m_vTraps.empty())
+		{
+			*pSpot = Plan.m_vTraps[ClientId % Plan.m_vTraps.size()];
+			*pFrom = From;
+			return true;
+		}
+	}
 	std::vector<int> Route;
 	FindPath(From, m_Camp, Route);
 	if((int)Route.size() < 6)
@@ -900,7 +910,7 @@ bool CBotManager::Prepare(int ClientId, CIcCharacter *pCharacter, vec2 *pGoal, b
 	if(Wall && Bot.m_ComboTick)
 		return false;
 	vec2 Spot, From;
-	if(!Missing || Now < Bot.m_PrepareAfter || Now < Bot.m_NextAbility || !m_HasCamp || distance(Pos, m_Camp) > 900 ||
+	if(!Missing || Now < Bot.m_PrepareAfter || Now < Bot.m_NextAbility || !m_HasCamp || distance(Pos, m_Camp) > 1300 ||
 		!FindGuardSpot(ClientId, &Spot, &From))
 	{
 		Bot.m_PrepareSince = 0;
@@ -915,7 +925,7 @@ bool CBotManager::Prepare(int ClientId, CIcCharacter *pCharacter, vec2 *pGoal, b
 	// can't get there: forget it for now
 	if(!Bot.m_PrepareSince)
 		Bot.m_PrepareSince = Now;
-	if(Now > Bot.m_PrepareSince + TickSpeed * 10)
+	if(Now > Bot.m_PrepareSince + TickSpeed * 15)
 	{
 		Bot.m_PrepareSince = 0;
 		Bot.m_PrepareAfter = Now + TickSpeed * 20;
